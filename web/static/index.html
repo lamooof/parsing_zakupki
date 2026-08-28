@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fbfaf8">
+  <title>Тендерный радар — закупки ИИ и ПО</title>
+  <meta name="description" content="Поиск и мониторинг закупок с zakupki.gov.ru">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="site-header">
+  <a class="brand" href="/" aria-label="Тендерный радар — на главную">
+    <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><b></b></span>
+    <span>Тендерный радар<small>Мониторинг госзакупок</small></span>
+  </a>
+  <nav aria-label="Основная навигация">
+    <a href="#search">Поиск</a>
+    <a href="#monitors">Мониторинги</a>
+    <a href="#tenders">Закупки</a>
+  </nav>
+  <div class="header-actions">
+    <span class="live"><i></i>Система активна</span>
+    <a class="header-cta" href="#search">Найти закупки</a>
+    <form class="logout-form" action="/logout" method="post"><button type="submit" title="Выйти" aria-label="Выйти">↪</button></form>
+  </div>
+</header>
+
+<main>
+  <section id="search" class="hero page-shell">
+    <div class="hero-copy">
+      <p class="eyebrow">ПОИСК ПО ГОСЗАКУПКАМ</p>
+      <h1>Находите закупки <em>раньше рынка.</em></h1>
+      <p class="lead">Выявляйте перспективные закупки, задавайте точные критерии и получайте новые сигналы автоматически.</p>
+      <div class="hero-proof">
+        <span class="proof-icon mint">✓</span>
+        <p><strong>Надёжные данные</strong><small>из официального источника</small></p>
+        <span class="proof-divider"></span>
+        <span class="proof-icon violet">◎</span>
+        <p><strong>Непрерывный поиск</strong><small>по заданному расписанию</small></p>
+      </div>
+    </div>
+
+    <form id="search-form" class="search-form">
+      <div class="search-form-head">
+        <div><span>Новый поиск</span><small>Укажите параметры закупки</small></div>
+        <span class="form-step">01</span>
+      </div>
+      <div class="form-body">
+        <label class="keywords-field" for="keywords">
+          <span>Ключевые слова</span>
+          <textarea id="keywords" required placeholder="Одна фраза на строку">большая языковая модель</textarea>
+          <small>Можно указать несколько направлений</small>
+        </label>
+
+        <fieldset>
+          <legend>Этап закупки</legend>
+          <div class="stage-grid">
+            <label class="check"><input type="checkbox" name="stage" value="af" checked><span></span>Подача заявок</label>
+            <label class="check"><input type="checkbox" name="stage" value="ca" checked><span></span>Работа комиссии</label>
+            <label class="check"><input type="checkbox" name="stage" value="pc" checked><span></span>Закупка завершена</label>
+            <label class="check"><input type="checkbox" name="stage" value="pa" checked><span></span>Закупка отменена</label>
+          </div>
+        </fieldset>
+
+        <div class="date-grid">
+          <label>Дата размещения от<input id="date-from" type="date"></label>
+          <label>Дата размещения до<input id="date-to" type="date"></label>
+          <label>Глубина, страниц<input id="depth" type="number" min="1" step="1" value="1" required></label>
+        </div>
+
+        <div class="extra-options">
+          <label class="check"><input id="full" type="checkbox"><span></span>Полные карточки</label>
+          <label class="check"><input id="documents" type="checkbox"><span></span>Скачивать документы</label>
+        </div>
+      </div>
+
+      <div class="monitor-bar">
+        <label class="switch-label">
+          <span><b>Непрерывный мониторинг</b><small>Сохранять и повторять поиск</small></span>
+          <input id="monitor" type="checkbox"><i></i>
+        </label>
+        <label class="interval-field">Интервал проверки
+          <select id="interval">
+            <option value="60">Каждый час</option>
+            <option value="360">Каждые 6 часов</option>
+            <option value="720">Каждые 12 часов</option>
+            <option value="1440">Раз в сутки</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="monitor-config" class="monitor-config hidden">
+        <div class="config-head"><span>Настройки мониторинга</span><small>Профиль продолжит работу после перезапуска</small></div>
+        <div class="config-grid">
+          <label>Название профиля<input id="profile-name" autocomplete="off" placeholder="Например: LLM и генеративный ИИ"></label>
+          <label>Режим уведомлений<select id="notification-mode"><option value="digest">Дайджест за проход</option><option value="per_item">Каждая закупка отдельно</option></select></label>
+          <label>Webhook URL<input id="webhook-url" type="url" autocomplete="off" placeholder="https://example.com/webhook"></label>
+          <button id="test-webhook" class="secondary" type="button">Проверить webhook</button>
+          <label>Telegram bot token<input id="telegram-token" type="password" autocomplete="new-password" placeholder="123456:ABC…"></label>
+          <label>Telegram chat ID<input id="telegram-chat" autocomplete="off" placeholder="-1001234567890"></label>
+          <button id="test-telegram" class="secondary" type="button">Проверить Telegram</button>
+        </div>
+      </div>
+
+      <button class="submit" type="submit"><span id="submit-label">Запустить поиск</span><b>↗</b></button>
+      <div id="job" class="job hidden"></div>
+    </form>
+  </section>
+
+  <section class="summary-section page-shell">
+    <div class="summary-head">
+      <div><p class="eyebrow">АКТУАЛЬНЫЕ ДАННЫЕ</p><h2>Сводка по рынку</h2><p>Главные показатели собранных закупок</p></div>
+      <div class="trend" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    </div>
+    <div class="stats">
+      <article><span class="stat-icon mint">◎</span><p>В базе</p><strong id="total">—</strong><small>закупок</small></article>
+      <article><span class="stat-icon violet">₽</span><p>Общий объём</p><strong id="volume">—</strong><small>рублей</small></article>
+      <article><span class="stat-icon mint">□</span><p>Самая свежая</p><strong id="fresh">—</strong><small>дата публикации</small></article>
+      <article class="accent"><span class="stat-icon coral">⌁</span><p>Сегодня</p><strong id="today">—</strong><small>новых сигналов</small></article>
+    </div>
+  </section>
+
+  <section id="monitors" class="monitors page-shell">
+    <div class="section-head">
+      <div><p class="eyebrow">ПОСТОЯННОЕ НАБЛЮДЕНИЕ</p><h2>Мониторинги</h2><p>Сохранённые поиски, которые работают автоматически</p></div>
+      <button id="refresh-monitors" class="outline-button">↻&nbsp;&nbsp;Обновить</button>
+    </div>
+    <div class="monitor-labels" aria-hidden="true"><span>Статус</span><span>Профиль и ключевые слова</span><span>Следующий запуск</span><span>Действия</span></div>
+    <div id="monitor-list" class="monitor-list"><div class="empty">Загружаем мониторинги…</div></div>
+  </section>
+
+  <section id="settings" class="settings page-shell">
+    <div class="section-head">
+      <div><p class="eyebrow">ИНТЕГРАЦИИ И ХРАНИЛИЩЕ</p><h2>Управление</h2><p>API-ключи и обслуживание архива документов</p></div>
+    </div>
+    <div class="settings-grid">
+      <article class="settings-card">
+        <h3>API-ключи</h3><p>Используйте ключ как <code>Authorization: Bearer …</code></p>
+        <div class="key-create"><input id="key-name" placeholder="Название интеграции"><button id="create-key">Создать ключ</button></div>
+        <div id="new-key" class="new-key hidden"></div>
+        <div id="key-list" class="key-list"><span class="muted">Загружаем…</span></div>
+      </article>
+      <article class="settings-card danger-card">
+        <h3>Документы</h3><p>Локальные файлы и их копии в приватном S3 удаляются одновременно.</p>
+        <label>Удалить файлы старше<input id="purge-days" type="number" min="1" value="90"><span>дней</span></label>
+        <button id="purge-documents" class="danger-button">Удалить старые документы</button>
+        <small id="purge-result"></small>
+      </article>
+    </div>
+  </section>
+
+  <section id="tenders" class="results page-shell">
+    <div class="section-head results-head">
+      <div><p class="eyebrow">БАЗА РЕЗУЛЬТАТОВ</p><h2>Последние закупки</h2></div>
+      <div class="filter"><span aria-hidden="true">⌕</span><input id="filter" placeholder="Поиск по названию или номеру"><button id="filter-btn" aria-label="Найти">Найти</button></div>
+    </div>
+    <div id="list" class="list"><div class="empty">Загружаем закупки…</div></div>
+    <div id="pagination" class="pagination hidden"><button id="page-prev">← Назад</button><span id="page-info"></span><button id="page-next">Далее →</button></div>
+  </section>
+</main>
+
+<footer><span>Тендерный радар © 2026</span><span>Данные: ЕИС в сфере закупок</span></footer>
+<script src="/app.js"></script>
+</body>
+</html>

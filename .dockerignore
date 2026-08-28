@@ -1,0 +1,8 @@
+.git
+.env
+*.db
+*.log
+zakupki-parser
+tender_documents/
+*_debug.html
+debug_output.txt

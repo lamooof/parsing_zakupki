@@ -1,0 +1,366 @@
+package parser
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/PuerkitoBio/goquery"
+	"github.com/chromedp/chromedp"
+	"zakupki-parser/database"
+)
+
+type documentLink struct {
+	Name   string
+	URL    string
+	Source string
+}
+
+type documentResult struct {
+	Documents  []database.Document
+	Found      int
+	Downloaded int
+	Skipped    int
+	Failed     int
+}
+
+func canonicalDocumentURL(value string) string {
+	u, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || !strings.EqualFold(u.Hostname(), "zakupki.gov.ru") {
+		return ""
+	}
+	path := strings.ToLower(u.EscapedPath())
+	if !strings.Contains(path, "/filestore/public/") || !strings.Contains(path, "/download/") {
+		return ""
+	}
+	u.Fragment = ""
+	return u.String()
+}
+
+func documentURLKey(value string) string {
+	if canonical := canonicalDocumentURL(value); canonical != "" {
+		return canonical
+	}
+	u, err := url.Parse(strings.TrimSpace(value))
+	if err != nil {
+		return strings.TrimSpace(value)
+	}
+	u.Fragment = ""
+	return u.String()
+}
+
+func belongsToTender(u *url.URL, purchaseNumber string) bool {
+	if u == nil || !strings.EqualFold(u.Hostname(), "zakupki.gov.ru") {
+		return false
+	}
+	wanted := normalizePurchaseNumber(purchaseNumber)
+	for _, key := range []string{"regNumber", "purchaseNoticeNumber"} {
+		if normalizePurchaseNumber(u.Query().Get(key)) == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func extractTenderTabs(pageHTML, pageURL, purchaseNumber string) []documentLink {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(pageHTML))
+	base, parseErr := url.Parse(pageURL)
+	if err != nil || parseErr != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []documentLink
+	doc.Find(".tabsNav__item").Each(func(_ int, item *goquery.Selection) {
+		a := item
+		if !item.Is("a") {
+			a = item.Find("a[href]").First()
+		}
+		href, ok := a.Attr("href")
+		if !ok {
+			return
+		}
+		u, err := url.Parse(strings.TrimSpace(href))
+		if err != nil {
+			return
+		}
+		u = base.ResolveReference(u)
+		u.Fragment = ""
+		if !belongsToTender(u, purchaseNumber) || seen[u.String()] {
+			return
+		}
+		seen[u.String()] = true
+		out = append(out, documentLink{Name: strings.TrimSpace(item.Text()), URL: u.String()})
+	})
+	return out
+}
+
+func extractFileLinks(pageHTML, pageURL, source string) []documentLink {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(pageHTML))
+	base, parseErr := url.Parse(pageURL)
+	if err != nil || parseErr != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []documentLink
+	doc.Find("a[href]").Each(func(_ int, a *goquery.Selection) {
+		href, _ := a.Attr("href")
+		u, err := url.Parse(strings.TrimSpace(href))
+		if err != nil {
+			return
+		}
+		u = base.ResolveReference(u)
+		canonical := canonicalDocumentURL(u.String())
+		if canonical == "" || seen[canonical] {
+			return
+		}
+		seen[canonical] = true
+		name, _ := a.Attr("data-tooltip")
+		if strings.TrimSpace(name) == "" {
+			name, _ = a.Attr("title")
+		}
+		if strings.TrimSpace(name) == "" {
+			name = a.Text()
+		}
+		// Tooltips can contain small HTML fragments. Parsing them through
+		// goquery gives a clean filename fallback without retaining markup.
+		if tooltip, tooltipErr := goquery.NewDocumentFromReader(strings.NewReader(name)); tooltipErr == nil {
+			name = tooltip.Text()
+		}
+		out = append(out, documentLink{Name: strings.TrimSpace(name), URL: canonical, Source: source})
+	})
+	return out
+}
+
+func (s *Scraper) browserPageHTML(ctx context.Context, target string) (string, string, error) {
+	pageCtx, cancel := context.WithTimeout(ctx, s.cfg.Parser.PageLoadTimeout)
+	defer cancel()
+	var html, location string
+	if err := chromedp.Run(pageCtx,
+		chromedp.Navigate(target),
+		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.OuterHTML("html", &html, chromedp.ByQuery),
+		chromedp.Location(&location),
+	); err != nil {
+		return "", "", err
+	}
+	return html, location, nil
+}
+
+func (s *Scraper) discoverDocumentLinks(ctx context.Context, tender database.Tender) ([]documentLink, error) {
+	html, location, err := s.browserPageHTML(ctx, tender.URL)
+	if err != nil {
+		return nil, fmt.Errorf("open tender page: %w", err)
+	}
+	pages := []documentLink{{Name: "Карточка закупки", URL: location}}
+	pages = append(pages, extractTenderTabs(html, location, tender.PurchaseNumber)...)
+	pageSeen := map[string]bool{}
+	fileSeen := map[string]bool{}
+	var links []documentLink
+	var pageErrors []error
+	for _, page := range pages {
+		if page.URL == "" || pageSeen[page.URL] {
+			continue
+		}
+		pageSeen[page.URL] = true
+		pageHTML, actualURL := html, location
+		if page.URL != location {
+			pageHTML, actualURL, err = s.browserPageHTML(ctx, page.URL)
+			if err != nil {
+				pageErrors = append(pageErrors, fmt.Errorf("%s: %w", page.Name, err))
+				continue
+			}
+		}
+		for _, link := range extractFileLinks(pageHTML, actualURL, page.Name) {
+			if !fileSeen[link.URL] {
+				fileSeen[link.URL] = true
+				links = append(links, link)
+			}
+		}
+	}
+	sort.SliceStable(links, func(i, j int) bool { return links[i].URL < links[j].URL })
+	return links, errors.Join(pageErrors...)
+}
+
+func documentIdentity(rawURL string) string {
+	u, _ := url.Parse(rawURL)
+	if uid := sanitizeFilename(u.Query().Get("uid")); uid != "" {
+		return uid
+	}
+	h := sha256.Sum256([]byte(rawURL))
+	return hex.EncodeToString(h[:6])
+}
+
+func responseFilename(resp *http.Response, fallback string) string {
+	if disposition := resp.Header.Get("Content-Disposition"); disposition != "" {
+		if _, params, err := mime.ParseMediaType(disposition); err == nil {
+			if name := sanitizeFilename(filepath.Base(params["filename"])); name != "" && name != "." {
+				return name
+			}
+		}
+	}
+	name := sanitizeFilename(filepath.Base(strings.TrimSpace(fallback)))
+	if name == "" || name == "." {
+		name = "document"
+	}
+	if filepath.Ext(name) == "" {
+		contentType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if extensions, _ := mime.ExtensionsByType(contentType); len(extensions) > 0 {
+			name += extensions[0]
+		} else {
+			name += ".bin"
+		}
+	}
+	return name
+}
+
+func existingDownload(doc database.Document) (int64, bool) {
+	if doc.Status != "downloaded" || doc.Path == "" {
+		return 0, false
+	}
+	info, err := os.Stat(doc.Path)
+	return func() (int64, bool) {
+		if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+			return 0, false
+		}
+		return info.Size(), true
+	}()
+}
+
+func (s *Scraper) downloadDocument(ctx context.Context, purchaseNumber string, link documentLink) (doc database.Document, err error) {
+	doc = database.Document{Name: link.Name, URL: link.URL, Source: link.Source, Status: "failed"}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link.URL, nil)
+	if err != nil {
+		return doc, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/128 Safari/537.36")
+	resp, err := s.http.Do(req)
+	if err != nil {
+		return doc, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return doc, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	contentType := resp.Header.Get("Content-Type")
+	if mediaType, _, _ := mime.ParseMediaType(contentType); strings.EqualFold(mediaType, "text/html") {
+		return doc, errors.New("сервер вернул HTML вместо файла")
+	}
+	name := responseFilename(resp, link.Name)
+	folder := TenderFolder(s.cfg.Parser.DocumentsBaseDir, purchaseNumber)
+	if err = os.MkdirAll(folder, 0o755); err != nil {
+		return doc, err
+	}
+	path := filepath.Join(folder, documentIdentity(link.URL)+"_"+name)
+	temp, err := os.CreateTemp(folder, ".download-*.part")
+	if err != nil {
+		return doc, err
+	}
+	tempPath := temp.Name()
+	defer func() { _ = os.Remove(tempPath) }()
+	hash := sha256.New()
+	size, copyErr := io.Copy(io.MultiWriter(temp, hash), resp.Body)
+	closeErr := temp.Close()
+	if copyErr != nil {
+		return doc, copyErr
+	}
+	if closeErr != nil {
+		return doc, closeErr
+	}
+	if size <= 0 {
+		return doc, errors.New("получен пустой файл")
+	}
+	if err = os.Rename(tempPath, path); err != nil {
+		return doc, err
+	}
+	doc.Name = name
+	doc.Path = path
+	doc.Size = size
+	doc.ContentType = contentType
+	doc.SHA256 = hex.EncodeToString(hash.Sum(nil))
+	doc.DownloadedAt = time.Now().UTC().Format(time.RFC3339)
+	doc.Status = "downloaded"
+	doc.Error = ""
+	if s.s3 != nil && s.s3.Enabled() {
+		doc.ObjectKey = filepath.ToSlash(filepath.Join(purchaseNumber, filepath.Base(path)))
+		if err = s.s3.Upload(ctx, path, doc.ObjectKey, contentType); err != nil {
+			doc.ObjectKey = ""
+			doc.Error = "S3: " + err.Error()
+			s.log.Warn("документ сохранён локально, но не загружен в S3", "path", path, "error", err)
+		}
+	}
+	return doc, nil
+}
+
+func (s *Scraper) downloadTenderDocuments(ctx context.Context, tender database.Tender, existing []database.Document) (documentResult, error) {
+	links, discoveryErr := s.discoverDocumentLinks(ctx, tender)
+	result, downloadErr := s.downloadDiscoveredDocuments(ctx, tender.PurchaseNumber, links, existing)
+	if discoveryErr != nil && len(links) == 0 {
+		result.Failed++
+	}
+	return result, errors.Join(discoveryErr, downloadErr)
+}
+
+func (s *Scraper) maybeDownloadTenderDocuments(ctx context.Context, tender database.Tender, existing []database.Document) (documentResult, error) {
+	if !s.cfg.Parser.DownloadDocuments {
+		return documentResult{Documents: append([]database.Document(nil), existing...)}, nil
+	}
+	return s.downloadTenderDocuments(ctx, tender, existing)
+}
+
+func (s *Scraper) downloadDiscoveredDocuments(ctx context.Context, purchaseNumber string, links []documentLink, existing []database.Document) (documentResult, error) {
+	result := documentResult{Documents: append([]database.Document(nil), existing...)}
+	result.Found = len(links)
+	index := make(map[string]int, len(result.Documents))
+	for i := range result.Documents {
+		if key := documentURLKey(result.Documents[i].URL); key != "" {
+			index[key] = i
+		}
+	}
+	var downloadErrors []error
+	for _, link := range links {
+		key := documentURLKey(link.URL)
+		if i, ok := index[key]; ok {
+			if size, valid := existingDownload(result.Documents[i]); valid {
+				result.Documents[i].Size = size
+				if result.Documents[i].ObjectKey == "" && s.s3 != nil && s.s3.Enabled() {
+					objectKey := filepath.ToSlash(filepath.Join(purchaseNumber, filepath.Base(result.Documents[i].Path)))
+					if err := s.s3.Upload(ctx, result.Documents[i].Path, objectKey, result.Documents[i].ContentType); err == nil {
+						result.Documents[i].ObjectKey = objectKey
+						result.Documents[i].Error = ""
+					}
+				}
+				if result.Documents[i].Source == "" {
+					result.Documents[i].Source = link.Source
+				}
+				result.Skipped++
+				continue
+			}
+		}
+		doc, err := s.downloadDocument(ctx, purchaseNumber, link)
+		if err != nil {
+			doc.Error = err.Error()
+			result.Failed++
+			downloadErrors = append(downloadErrors, fmt.Errorf("%s: %w", link.URL, err))
+		} else {
+			result.Downloaded++
+		}
+		if i, ok := index[key]; ok {
+			result.Documents[i] = doc
+		} else {
+			index[key] = len(result.Documents)
+			result.Documents = append(result.Documents, doc)
+		}
+	}
+	return result, errors.Join(downloadErrors...)
+}

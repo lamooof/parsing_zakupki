@@ -1,0 +1,14 @@
+zakupki-parser
+.env
+*.db
+*.db-shm
+*.db-wal
+*.log
+tender_documents/
+debug_page.html
+zakupki-web
+__pycache__/
+.playwright-cli/
+output/
+debug_output.txt
+*debug*.html

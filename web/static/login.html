@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fbfaf8">
+  <title>Вход — Тендерный радар</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/login.css">
+</head>
+<body>
+  <main class="login-layout">
+    <section class="login-intro">
+      <a class="brand" href="/login" aria-label="Тендерный радар">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><b></b></span>
+        <span>Тендерный радар<small>Мониторинг госзакупок</small></span>
+      </a>
+      <div>
+        <p class="eyebrow">ЗАКРЫТЫЙ ДОСТУП</p>
+        <h1>Ваши закупки.<br><em>Под защитой.</em></h1>
+        <p>Войдите, чтобы продолжить работу с поиском, мониторингами и базой результатов.</p>
+      </div>
+      <small class="source">Данные: ЕИС в сфере закупок</small>
+    </section>
+
+    <section class="login-panel">
+      <form action="/login" method="post" autocomplete="on">
+        <span class="step">01 / ВХОД</span>
+        <h2>С возвращением</h2>
+        <p>Введите данные вашей учётной записи</p>
+        <div id="login-error" class="error" role="alert" hidden>Неверный логин или пароль</div>
+        <label>Логин<input name="email" type="email" autocomplete="username" placeholder="name@example.com" required autofocus></label>
+        <label>Пароль<input name="password" type="password" autocomplete="current-password" placeholder="Введите пароль" required></label>
+        <button type="submit">Войти <b>↗</b></button>
+        <small class="secure">✓ Защищённая серверная сессия</small>
+      </form>
+    </section>
+  </main>
+  <script src="/login.js"></script>
+</body>
+</html>

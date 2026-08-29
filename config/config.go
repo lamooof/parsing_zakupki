@@ -30,8 +30,8 @@ type Auth struct {
 }
 
 type Storage struct {
-	Endpoint, AccessKey, SecretKey, Bucket string
-	UseSSL                                 bool
+	Endpoint, Region, AccessKey, SecretKey, Bucket string
+	UseSSL                                         bool
 }
 
 type Selectors struct {
@@ -190,6 +190,7 @@ func Load() (Config, error) {
 		c.Auth.SessionTTL = time.Duration(hours) * time.Hour
 	}
 	c.Storage.Endpoint = strings.TrimSpace(get("S3_ENDPOINT"))
+	c.Storage.Region = strings.TrimSpace(get("S3_REGION"))
 	c.Storage.AccessKey = get("S3_ACCESS_KEY")
 	c.Storage.SecretKey = get("S3_SECRET_KEY")
 	if v := strings.TrimSpace(get("S3_BUCKET")); v != "" {

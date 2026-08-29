@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -21,7 +22,7 @@ func New(cfg config.Storage) (*S3, error) {
 		return &S3{}, nil
 	}
 	client, err := minio.New(strings.TrimPrefix(strings.TrimPrefix(cfg.Endpoint, "https://"), "http://"), &minio.Options{
-		Creds: credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""), Secure: cfg.UseSSL,
+		Creds: credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""), Secure: cfg.UseSSL, Region: cfg.Region,
 	})
 	if err != nil {
 		return nil, err
@@ -42,7 +43,7 @@ func (s *S3) Ensure(ctx context.Context) error {
 	if ok {
 		return nil
 	}
-	return s.client.MakeBucket(ctx, s.bucket, minio.MakeBucketOptions{})
+	return fmt.Errorf("S3 bucket %q does not exist", s.bucket)
 }
 
 func (s *S3) Upload(ctx context.Context, path, key, contentType string) error {

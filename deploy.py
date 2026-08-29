@@ -17,7 +17,7 @@ REMOTE_DIR = "/root/tender_radar"
 IMAGE = "tender_radar:latest"
 APP_CONTAINER = "tender_radar"
 DB_CONTAINER = "tender_radar_db"
-S3_CONTAINER = "tender_radar_s3"
+LEGACY_S3_CONTAINER = "tender_radar_s3"
 NETWORK = "tender_radar_net"
 HOST_PORT = 8103
 
@@ -74,7 +74,7 @@ def safe_env(value):
     return value
 
 
-def runtime_env(values, db_password, monitor_key, s3_user, s3_password):
+def runtime_env(values, db_password, monitor_key):
     auth_email = required(values, "AUTH_EMAIL")
     auth_password = required(values, "AUTH_PASSWORD")
     rows = {
@@ -101,13 +101,12 @@ def runtime_env(values, db_password, monitor_key, s3_user, s3_password):
         "AUTH_SESSION_HOURS": values.get("AUTH_SESSION_HOURS", "168"),
         "AUTH_COOKIE_SECURE": "true",
         "MONITOR_SECRET_KEY": monitor_key,
-        "MINIO_ROOT_USER": s3_user,
-        "MINIO_ROOT_PASSWORD": s3_password,
-        "S3_ENDPOINT": "minio:9000",
-        "S3_ACCESS_KEY": s3_user,
-        "S3_SECRET_KEY": s3_password,
-        "S3_BUCKET": "tender-documents",
-        "S3_USE_SSL": "false",
+        "S3_ENDPOINT": required(values, "S3_ENDPOINT"),
+        "S3_REGION": values.get("S3_REGION", "ru-1"),
+        "S3_ACCESS_KEY": required(values, "S3_ACCESS_KEY"),
+        "S3_SECRET_KEY": required(values, "S3_SECRET_KEY"),
+        "S3_BUCKET": values.get("S3_BUCKET", "tender-documents"),
+        "S3_USE_SSL": values.get("S3_USE_SSL", "true"),
     }
     return "".join(f"{key}={safe_env(value)}\n" for key, value in rows.items())
 
@@ -127,14 +126,11 @@ def deploy(args):
 
     db_password = remote_secret(remote, "POSTGRES_PASSWORD") or secrets.token_hex(24)
     monitor_key = remote_secret(remote, "MONITOR_SECRET_KEY") or base64.b64encode(secrets.token_bytes(32)).decode()
-    s3_user = remote_secret(remote, "MINIO_ROOT_USER") or "tender-radar"
-    s3_password = remote_secret(remote, "MINIO_ROOT_PASSWORD") or secrets.token_urlsafe(32)
-
     with tempfile.TemporaryDirectory(prefix="tender-deploy-") as tmp:
         tmp = Path(tmp)
         tar_path = tmp / "tender-radar-image.tar"
         env_path = tmp / "runtime.env"
-        env_path.write_text(runtime_env(values, db_password, monitor_key, s3_user, s3_password), encoding="utf-8")
+        env_path.write_text(runtime_env(values, db_password, monitor_key), encoding="utf-8")
         os.chmod(env_path, 0o600)
 
         local(["docker", "build", "-t", IMAGE, "."])
@@ -149,12 +145,7 @@ def deploy(args):
         remote.run(f"docker network inspect {NETWORK} >/dev/null 2>&1 || docker network create {NETWORK}", quiet=True)
         remote.run("docker volume inspect tender_radar_postgres >/dev/null 2>&1 || docker volume create tender_radar_postgres", quiet=True)
         remote.run("docker volume inspect tender_radar_documents >/dev/null 2>&1 || docker volume create tender_radar_documents", quiet=True)
-        remote.run("docker volume inspect tender_radar_s3 >/dev/null 2>&1 || docker volume create tender_radar_s3", quiet=True)
-        remote.run(f"docker rm -f {S3_CONTAINER} >/dev/null 2>&1 || true", quiet=True)
-        remote.run(
-            f"docker run -d --name {S3_CONTAINER} --network-alias minio --restart unless-stopped --network {NETWORK} --env-file {REMOTE_DIR}/.env.runtime "
-            f"-v tender_radar_s3:/data minio/minio:RELEASE.2025-04-22T22-12-26Z server /data --console-address :9001"
-        )
+        remote.run(f"docker rm -f {LEGACY_S3_CONTAINER} >/dev/null 2>&1 || true", quiet=True)
 
         db_exists = remote.run(f"docker container inspect {DB_CONTAINER} >/dev/null 2>&1 && echo yes || true", quiet=True)
         if db_exists != "yes":

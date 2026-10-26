@@ -1,4 +1,4 @@
-zakupki-parser
+/zakupki-parser
 .env
 *.db
 *.db-shm
@@ -6,7 +6,7 @@ zakupki-parser
 *.log
 tender_documents/
 debug_page.html
-zakupki-web
+/zakupki-web
 __pycache__/
 .playwright-cli/
 output/

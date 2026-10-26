@@ -63,6 +63,7 @@ type Tender struct {
 	CreatedAt         string     `json:"created_at,omitempty"`
 }
 type Filters struct {
+	ProfileID               int64
 	Limit, Offset           int
 	Status, Customer, Query string
 	MinPrice, MaxPrice      *float64
@@ -137,7 +138,7 @@ CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id,created_at DESC
 	if _, e := s.db.ExecContext(ctx, apiKeySchema); e != nil {
 		return fmt.Errorf("initialize API keys postgres: %w", e)
 	}
-	return nil
+	return s.initIdentity(ctx)
 }
 
 func NormalizePrice(v any) (float64, error) {
@@ -374,6 +375,9 @@ func (s *Store) List(ctx context.Context, f Filters) ([]Tender, error) {
 	q := "SELECT " + columns + " FROM tenders WHERE true"
 	a := []any{}
 	add := func(v any) string { a = append(a, v); return fmt.Sprintf("$%d", len(a)) }
+	if f.ProfileID > 0 {
+		q += " AND EXISTS (SELECT 1 FROM profile_tenders pt WHERE pt.tender_id=tenders.id AND pt.profile_id=" + add(f.ProfileID) + ")"
+	}
 	if f.Status != "" {
 		q += " AND status=" + add(f.Status)
 	}
@@ -411,6 +415,9 @@ func (s *Store) CountFiltered(ctx context.Context, f Filters) (int, error) {
 	q := "SELECT COUNT(*) FROM tenders WHERE true"
 	a := []any{}
 	add := func(v any) string { a = append(a, v); return fmt.Sprintf("$%d", len(a)) }
+	if f.ProfileID > 0 {
+		q += " AND EXISTS (SELECT 1 FROM profile_tenders pt WHERE pt.tender_id=tenders.id AND pt.profile_id=" + add(f.ProfileID) + ")"
+	}
 	if f.Status != "" {
 		q += " AND status=" + add(f.Status)
 	}

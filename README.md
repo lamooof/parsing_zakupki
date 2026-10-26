@@ -50,7 +50,8 @@ docker compose down -v
 - `MONITOR_SECRET_KEY` — base64-строка из 32 случайных байт для шифрования Telegram bot token в PostgreSQL.
 - `AUTH_ENABLED` — включает форму входа и защиту интерфейса/API;
 - `AUTH_EMAIL`, `AUTH_PASSWORD` — данные начального администратора, создаваемого один раз;
-- `AUTH_SESSION_HOURS` — срок действия сессии в часах;
+- `AUTH_SESSION_HOURS` — срок новых сессий в часах (по умолчанию 2160, то есть 90 дней);
+- `AUTH_PUBLIC_URL` — публичный HTTPS-адрес для приглашений, MCP и OAuth;
 - `AUTH_COOKIE_SECURE` — установите `true`, когда сайт работает через HTTPS.
 - `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_USE_SSL` — внешнее S3-совместимое хранилище документов.
 
@@ -107,3 +108,16 @@ API-ключи создаются в разделе «Управление» и 
 go run ./cmd/zakupki-parser -query LLM -pages 1 \
   -database-url 'postgres://zakupki:zakupki@localhost:5432/zakupki?sslmode=disable'
 ```
+
+## Пользователи и MCP
+
+В разделе «Управление» доступны приглашения по одноразовой ссылке, роли
+администратора и участника, персональные API/MCP-ключи и OAuth-подключения.
+MCP расположен на `/mcp`: поддерживает Bearer-ключи и OAuth с PKCE для ChatGPT.
+Закупки и мониторинги общие, права проверяются при каждом запросе.
+
+Настройка, API, список инструментов и сценарии проверки: [docs/auth-mcp.md](docs/auth-mcp.md).
+
+Рабочие разделы открываются отдельными вкладками: «Мониторинги», «Закупки»,
+«Поиск» и «Управление». Подготовлены 6 направлений поиска заказной разработки,
+ИИ и LLM; словарь, интервалы и ограничения: [docs/search-strategy.md](docs/search-strategy.md).

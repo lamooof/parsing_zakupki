@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Подключение MCP</title>
+<link rel="stylesheet" href="/login.css">
+</head>
+<body>
+<main class="login-panel">
+<form method="post" action="{{.Action}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<span class="step">MCP / ПОДКЛЮЧЕНИЕ</span>
+<h2>Разрешить доступ?</h2>
+<p>Приложение «{{.Name}}» получит доступ от имени {{.Email}}: {{.Rights}}. Оно сможет изменять и удалять доступные вам данные.</p>
+<p>Переадресация: {{.Redirect}}</p>
+<button name="decision" value="allow">Разрешить</button>
+<button name="decision" value="deny">Отказать</button>
+</form>
+</main>
+</body>
+</html>

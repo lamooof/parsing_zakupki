@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 )
 
@@ -292,10 +291,6 @@ func IsNotFound(err error) bool { return errors.Is(err, sql.ErrNoRows) }
 func (s *Store) UpdateProfile(ctx context.Context, p SearchProfile, keepTelegram bool) (SearchProfile, error) {
 	keywords, _ := json.Marshal(p.Keywords)
 	stages, _ := json.Marshal(p.Stages)
-	tokenExpr, nonceExpr := "$13", "$14"
-	if keepTelegram {
-		tokenExpr, nonceExpr = "telegram_token", "telegram_nonce"
-	}
-	q := fmt.Sprintf(`UPDATE search_profiles SET name=$2,keywords=$3,depth=$4,stages=$5,publish_date_from=NULLIF($6,''),publish_date_to=NULLIF($7,''),full_cards=$8,documents=$9,interval_minutes=$10,notification_mode=$11,webhook_url=NULLIF($12,''),telegram_token=%s,telegram_nonce=%s,telegram_chat_id=NULLIF($15,''),updated_at=now() WHERE id=$1 RETURNING %s`, tokenExpr, nonceExpr, profileColumns)
-	return scanProfile(s.db.QueryRowContext(ctx, q, p.ID, p.Name, string(keywords), p.Depth, string(stages), p.PublishDateFrom, p.PublishDateTo, p.FullCards, p.Documents, p.IntervalMinutes, p.NotificationMode, p.WebhookURL, p.TelegramToken, p.TelegramNonce, p.TelegramChatID).Scan)
+	q := `UPDATE search_profiles SET name=$2,keywords=$3,depth=$4,stages=$5,publish_date_from=NULLIF($6,''),publish_date_to=NULLIF($7,''),full_cards=$8,documents=$9,interval_minutes=$10,notification_mode=$11,webhook_url=NULLIF($12,''),telegram_token=CASE WHEN $16 THEN telegram_token ELSE $13::bytea END,telegram_nonce=CASE WHEN $16 THEN telegram_nonce ELSE $14::bytea END,telegram_chat_id=NULLIF($15,''),updated_at=now() WHERE id=$1 RETURNING ` + profileColumns
+	return scanProfile(s.db.QueryRowContext(ctx, q, p.ID, p.Name, string(keywords), p.Depth, string(stages), p.PublishDateFrom, p.PublishDateTo, p.FullCards, p.Documents, p.IntervalMinutes, p.NotificationMode, p.WebhookURL, p.TelegramToken, p.TelegramNonce, p.TelegramChatID, keepTelegram).Scan)
 }

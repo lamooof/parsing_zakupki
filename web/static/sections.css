@@ -150,3 +150,11 @@
 .danger-card input { min-height: 40px; }
 .danger-button { min-height: 43px; margin-top: 18px; background: #bd3c32; }
 .danger-card > small { display: block; margin-top: 12px; color: var(--muted); }
+
+.account-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:14px 0; border-bottom:1px solid var(--line,#deddd9); }
+.account-row > span { flex:1 1 180px; min-width:0; overflow-wrap:anywhere; }
+.account-row small { display:block; margin-top:5px; color:var(--muted,#777774); }
+.account-row select { max-width:100%; padding:8px; border:1px solid var(--line,#deddd9); border-radius:6px; background:white; }
+.account-row button { padding:8px 12px; }
+#mcp-url { display:block; overflow-wrap:anywhere; margin:16px 0; }
+.settings-card[hidden] { display:none; }

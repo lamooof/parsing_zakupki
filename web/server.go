@@ -29,16 +29,20 @@ type Job struct {
 	Error      string       `json:"error,omitempty"`
 }
 type Server struct {
-	cfg   config.Config
-	store *database.Store
-	log   *slog.Logger
-	mux   *http.ServeMux
-	mu    sync.RWMutex
-	job   Job
-	root  context.Context
-	queue chan int64
-	http  *http.Client
-	s3    *storage.S3
+	cfg       config.Config
+	store     *database.Store
+	log       *slog.Logger
+	mux       *http.ServeMux
+	mu        sync.RWMutex
+	job       Job
+	root      context.Context
+	queue     chan int64
+	attempts  attemptLimiter
+	oauth     *oauthService
+	mcpMember http.Handler
+	mcpAdmin  http.Handler
+	http      *http.Client
+	s3        *storage.S3
 }
 
 func New(ctx context.Context, cfg config.Config, store *database.Store, log *slog.Logger) *Server {
@@ -47,6 +51,7 @@ func New(ctx context.Context, cfg config.Config, store *database.Store, log *slo
 		log.Error("не удалось настроить S3", "error", err)
 	}
 	s := &Server{cfg: cfg, store: store, log: log, mux: http.NewServeMux(), root: ctx, queue: make(chan int64, 128), http: &http.Client{Timeout: 10 * time.Second}, s3: s3}
+	s.setupIntegrations()
 	s.routes()
 	go s.syncDocuments()
 	go s.runQueue()
@@ -66,11 +71,22 @@ func (s *Server) Handler() http.Handler { return logging(s.log, s.requireAuth(s.
 func (s *Server) routes() {
 	sub, _ := fs.Sub(assets, "static")
 	s.mux.Handle("GET /", http.FileServer(http.FS(sub)))
+	s.mux.HandleFunc("GET /api/me", s.me)
+	s.mux.HandleFunc("GET /api/users", s.listUsers)
+	s.mux.HandleFunc("PATCH /api/users/{id}", s.updateUser)
+	s.mux.HandleFunc("GET /api/invitations", s.listInvitations)
+	s.mux.HandleFunc("POST /api/invitations", s.createInvitation)
+	s.mux.HandleFunc("DELETE /api/invitations/{id}", s.revokeInvitation)
+	s.mux.HandleFunc("GET /invite", s.invitePage)
+	s.mux.HandleFunc("POST /invite", s.acceptInvitation)
+	s.oauthRoutes()
 	s.mux.HandleFunc("GET /login", s.loginPage)
 	s.mux.HandleFunc("POST /login", s.login)
 	s.mux.HandleFunc("POST /logout", s.logout)
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /api/tenders", s.tenders)
+	s.mux.HandleFunc("GET /api/tenders/{id}", s.tenderDetails)
+	s.mux.HandleFunc("GET /api/runs/{id}", s.runDetails)
 	s.mux.HandleFunc("GET /api/summary", s.summary)
 	s.mux.HandleFunc("GET /api/jobs/current", s.jobStatus)
 	s.mux.HandleFunc("POST /api/scrape", s.startScrape)
@@ -91,6 +107,7 @@ func (s *Server) routes() {
 }
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
@@ -104,7 +121,8 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 func (s *Server) tenders(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	filters := database.Filters{Limit: limit, Offset: offset, Query: r.URL.Query().Get("q")}
+	profileID, _ := strconv.ParseInt(r.URL.Query().Get("profile_id"), 10, 64)
+	filters := database.Filters{Limit: limit, Offset: offset, Query: r.URL.Query().Get("q"), ProfileID: profileID}
 	items, e := s.store.List(r.Context(), filters)
 	if e != nil {
 		writeJSON(w, 500, map[string]string{"error": e.Error()})

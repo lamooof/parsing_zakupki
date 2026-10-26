@@ -97,7 +97,7 @@ func (s *Server) syncDocuments() {
 }
 
 func (s *Server) purgeDocuments(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.sessionUser(w, r); !ok {
+	if !s.admin(w, r) {
 		return
 	}
 	var req struct {

@@ -25,6 +25,7 @@
 
     <section class="login-panel">
       <form action="/login" method="post" autocomplete="on">
+        <input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="next" id="login-next">
         <span class="step">01 / ВХОД</span>
         <h2>С возвращением</h2>
         <p>Введите данные вашей учётной записи</p>
@@ -32,7 +33,7 @@
         <label>Логин<input name="email" type="email" autocomplete="username" placeholder="name@example.com" required autofocus></label>
         <label>Пароль<input name="password" type="password" autocomplete="current-password" placeholder="Введите пароль" required></label>
         <button type="submit">Войти <b>↗</b></button>
-        <small class="secure">✓ Защищённая серверная сессия</small>
+        <small class="secure">✓ Вход сохраняется на 90 дней</small>
       </form>
     </section>
   </main>

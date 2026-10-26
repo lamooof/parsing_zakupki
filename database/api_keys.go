@@ -39,8 +39,8 @@ func (s *Store) ListAPIKeys(ctx context.Context, userID int64) ([]APIKey, error)
 
 func (s *Store) UserByAPIKey(ctx context.Context, hash []byte) (User, error) {
 	var user User
-	err := s.db.QueryRowContext(ctx, `UPDATE api_keys k SET last_used_at=now() FROM users u WHERE k.token_hash=$1 AND k.revoked_at IS NULL AND u.id=k.user_id AND u.active=true RETURNING u.id,u.email,u.password_hash`, hash).
-		Scan(&user.ID, &user.Email, &user.PasswordHash)
+	err := s.db.QueryRowContext(ctx, `UPDATE api_keys k SET last_used_at=now() FROM users u WHERE k.token_hash=$1 AND k.revoked_at IS NULL AND u.id=k.user_id AND u.active=true RETURNING u.id,u.email,u.password_hash,u.role,u.active`, hash).
+		Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.Active)
 	return user, err
 }
 

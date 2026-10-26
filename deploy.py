@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import base64
+import ipaddress
 import os
 from pathlib import Path
 import secrets
@@ -96,9 +97,11 @@ def runtime_env(values, db_password, monitor_key):
         "ZAKUPKI_DOCUMENTS_DIR": "/app/tender_documents",
         "ZAKUPKI_LOG_LEVEL": "INFO",
         "AUTH_ENABLED": "true",
+        "AUTH_PUBLIC_URL": f"https://{DOMAIN}",
+        "AUTH_TRUSTED_PROXY_CIDRS": values.get("AUTH_TRUSTED_PROXY_CIDRS", "127.0.0.0/8,::1/128"),
         "AUTH_EMAIL": auth_email,
         "AUTH_PASSWORD": auth_password,
-        "AUTH_SESSION_HOURS": values.get("AUTH_SESSION_HOURS", "168"),
+        "AUTH_SESSION_HOURS": values.get("AUTH_SESSION_HOURS", "2160"),
         "AUTH_COOKIE_SECURE": "true",
         "MONITOR_SECRET_KEY": monitor_key,
         "S3_ENDPOINT": required(values, "S3_ENDPOINT"),
@@ -116,6 +119,25 @@ def remote_secret(remote, key):
     return remote.run(command, quiet=True, check=False)
 
 
+def configure_nginx(remote):
+    # Preserve existing Certbot TLS blocks while updating app-owned policies.
+    definitions = (ROOT / "deploy" / f"{DOMAIN}.conf").read_text().split("server {", 1)[0]
+    form_policy = "map $uri" + definitions.split("map $uri", 1)[1]
+    path = f"/etc/nginx/sites-available/{DOMAIN}"
+    script = f"""from pathlib import Path
+p = Path({path!r})
+s = p.read_text()
+if 'log_format tender_safe ' not in s:
+    s = {definitions!r} + s
+elif 'map $uri $tender_form_action' not in s:
+    s = {form_policy!r} + s
+s = s.replace('access_log /var/log/nginx/tender_airassvet_access.log;', 'access_log /var/log/nginx/tender_airassvet_access.log tender_safe;')
+s = s.replace("form-action 'self';", 'form-action $tender_form_action;')
+p.write_text(s)
+"""
+    remote.run("python3 -c " + shlex.quote(script), quiet=True)
+
+
 def deploy(args):
     values = parse_env(Path(args.env_file))
     password = args.ssh_password or os.environ.get("DEPLOY_SSH_PASSWORD", "") or values.get("DEPLOY_SSH_PASSWORD", "")
@@ -123,6 +145,11 @@ def deploy(args):
         raise RuntimeError("sshpass is required for password authentication")
     remote = Remote(args.host, args.user, args.ssh_port, password)
     remote.run(f"mkdir -p {REMOTE_DIR}", quiet=True)
+
+    remote.run(f"docker network inspect {NETWORK} >/dev/null 2>&1 || docker network create {NETWORK}", quiet=True)
+    gateway = remote.run("docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' " + NETWORK, quiet=True)
+    proxy_address = ipaddress.ip_address(gateway)
+    values.setdefault("AUTH_TRUSTED_PROXY_CIDRS", f"127.0.0.0/8,::1/128,{proxy_address}/{proxy_address.max_prefixlen}")
 
     db_password = remote_secret(remote, "POSTGRES_PASSWORD") or secrets.token_hex(24)
     monitor_key = remote_secret(remote, "MONITOR_SECRET_KEY") or base64.b64encode(secrets.token_bytes(32)).decode()
@@ -133,16 +160,27 @@ def deploy(args):
         env_path.write_text(runtime_env(values, db_password, monitor_key), encoding="utf-8")
         os.chmod(env_path, 0o600)
 
-        local(["docker", "build", "-t", IMAGE, "."])
-        local(["docker", "save", "-o", str(tar_path), IMAGE])
-
-        remote.upload(tar_path, f"{REMOTE_DIR}/{tar_path.name}")
+        if args.reuse_runtime:
+            binary = tmp / "zakupki-web"
+            local(["env", "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64", "go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", str(binary), "./cmd/zakupki-web"])
+            remote.run(f"docker image tag $(docker inspect --format '{{{{.Image}}}}' {APP_CONTAINER}) tender_radar:runtime-base", quiet=True)
+            build_dir = f"{REMOTE_DIR}/build"
+            remote.run(f"mkdir -p {build_dir}", quiet=True)
+            dockerfile = tmp / "Dockerfile"
+            dockerfile.write_text("FROM tender_radar:runtime-base\nCOPY --chmod=755 zakupki-web /usr/local/bin/zakupki-web\n", encoding="utf-8")
+            remote.upload(binary, f"{build_dir}/zakupki-web")
+            remote.upload(dockerfile, f"{build_dir}/Dockerfile")
+            remote.run(f"docker build --pull=false -t {IMAGE} {build_dir}")
+        else:
+            local(["docker", "build", "-t", IMAGE, "."])
+            local(["docker", "save", "-o", str(tar_path), IMAGE])
+            remote.upload(tar_path, f"{REMOTE_DIR}/{tar_path.name}")
         remote.upload(env_path, f"{REMOTE_DIR}/.env.runtime.new")
         remote.upload(ROOT / "deploy" / f"{DOMAIN}.conf", f"{REMOTE_DIR}/{DOMAIN}.conf")
 
         remote.run(f"chmod 600 {REMOTE_DIR}/.env.runtime.new && mv {REMOTE_DIR}/.env.runtime.new {REMOTE_DIR}/.env.runtime", quiet=True)
-        remote.run(f"docker load -i {REMOTE_DIR}/{tar_path.name}")
-        remote.run(f"docker network inspect {NETWORK} >/dev/null 2>&1 || docker network create {NETWORK}", quiet=True)
+        if not args.reuse_runtime:
+            remote.run(f"docker load -i {REMOTE_DIR}/{tar_path.name}")
         remote.run("docker volume inspect tender_radar_postgres >/dev/null 2>&1 || docker volume create tender_radar_postgres", quiet=True)
         remote.run("docker volume inspect tender_radar_documents >/dev/null 2>&1 || docker volume create tender_radar_documents", quiet=True)
         remote.run(f"docker rm -f {LEGACY_S3_CONTAINER} >/dev/null 2>&1 || true", quiet=True)
@@ -173,6 +211,7 @@ def deploy(args):
 
         nginx_path = f"/etc/nginx/sites-available/{DOMAIN}"
         remote.run(f"test -f {nginx_path} || cp {REMOTE_DIR}/{DOMAIN}.conf {nginx_path}", quiet=True)
+        configure_nginx(remote)
         remote.run(f"ln -sfn {nginx_path} /etc/nginx/sites-enabled/{DOMAIN}", quiet=True)
         remote.run("nginx -t && systemctl reload nginx")
         if remote.run(f"test -f /etc/letsencrypt/live/{DOMAIN}/fullchain.pem && echo yes || true", quiet=True) != "yes":
@@ -189,6 +228,7 @@ def main():
     parser.add_argument("--user", default="root")
     parser.add_argument("--ssh-port", type=int, default=22)
     parser.add_argument("--ssh-password", default="")
+    parser.add_argument("--reuse-runtime", action="store_true", help="Reuse the deployed runtime image; only rebuild the Go application (Linux amd64)")
     parser.add_argument("--env-file", default=str(ROOT / ".env"))
     args = parser.parse_args()
     try:

@@ -11,17 +11,12 @@ import (
 )
 
 func (s *Server) sessionUser(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	email, ok := s.currentUser(r)
+	p, ok := principal(r)
 	if !ok {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Требуется вход через интерфейс"})
+		writeJSON(w, 403, map[string]string{"error": "Требуется авторизация"})
 		return 0, false
 	}
-	user, err := s.store.UserByEmail(r.Context(), email)
-	if err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
-		return 0, false
-	}
-	return user.ID, true
+	return p.User.ID, true
 }
 
 func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {

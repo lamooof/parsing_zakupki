@@ -151,7 +151,7 @@ func (s *Server) listMonitors(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"items": items})
 }
 
-func (s *Server) profileFromRequest(req MonitorRequest) (database.SearchProfile, error) {
+func (s *Server) profileFromRequest(req MonitorRequest, keepTelegram bool) (database.SearchProfile, error) {
 	spec, err := normalizeSpec(req.SearchSpec)
 	if err != nil {
 		return database.SearchProfile{}, err
@@ -168,7 +168,7 @@ func (s *Server) profileFromRequest(req MonitorRequest) (database.SearchProfile,
 	if !validWebhook(strings.TrimSpace(req.WebhookURL)) {
 		return database.SearchProfile{}, errors.New("webhook должен быть корректным HTTP(S) URL")
 	}
-	if (req.TelegramToken == "") != (strings.TrimSpace(req.TelegramChatID) == "") {
+	if !keepTelegram && (req.TelegramToken == "") != (strings.TrimSpace(req.TelegramChatID) == "") {
 		return database.SearchProfile{}, errors.New("для Telegram нужны bot token и chat ID")
 	}
 	name := strings.TrimSpace(req.Name)
@@ -192,7 +192,7 @@ func (s *Server) createMonitor(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "Некорректный запрос"})
 		return
 	}
-	p, err := s.profileFromRequest(req)
+	p, err := s.profileFromRequest(req, false)
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
@@ -227,7 +227,7 @@ func (s *Server) updateMonitor(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "Некорректный запрос"})
 		return
 	}
-	p, err := s.profileFromRequest(req)
+	p, err := s.profileFromRequest(req, current.TelegramConfigured && req.TelegramToken == "" && strings.TrimSpace(req.TelegramChatID) != "")
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
@@ -653,7 +653,12 @@ func telegramMessage(p notificationPayload) string {
 }
 
 func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Channel, WebhookURL, TelegramToken, TelegramChatID string }
+	var req struct {
+		Channel        string `json:"channel"`
+		WebhookURL     string `json:"webhook_url"`
+		TelegramToken  string `json:"telegram_token"`
+		TelegramChatID string `json:"telegram_chat_id"`
+	}
 	if decodeJSON(w, r, &req) != nil {
 		writeJSON(w, 400, map[string]string{"error": "Некорректный запрос"})
 		return

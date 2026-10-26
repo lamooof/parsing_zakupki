@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"encoding/base64"
 	"fmt"
+	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -22,6 +24,8 @@ type Notifications struct {
 }
 
 type Auth struct {
+	PublicURL         string
+	TrustedProxies    []netip.Prefix
 	Enabled           bool
 	BootstrapEmail    string
 	BootstrapPassword string
@@ -91,7 +95,7 @@ func Default() Config {
 			DownloadDocuments: true, FullPageDelayMin: 2 * time.Second, FullPageDelayMax: 5 * time.Second,
 			DocumentsBaseDir: "tender_documents",
 		},
-		Auth:    Auth{SessionTTL: 7 * 24 * time.Hour},
+		Auth:    Auth{SessionTTL: 90 * 24 * time.Hour, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}},
 		Storage: Storage{Bucket: "tender-documents"},
 	}
 }
@@ -173,6 +177,24 @@ func Load() (Config, error) {
 	}
 	if v := get("AUTH_ENABLED"); v != "" {
 		c.Auth.Enabled = parseBool(v)
+	}
+	c.Auth.PublicURL = strings.TrimRight(strings.TrimSpace(get("AUTH_PUBLIC_URL")), "/")
+	if c.Auth.PublicURL != "" {
+		u, err := url.Parse(c.Auth.PublicURL)
+		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"))) {
+			return c, fmt.Errorf("AUTH_PUBLIC_URL must be an HTTPS origin (HTTP allowed on localhost)")
+		}
+	}
+
+	if raw := get("AUTH_TRUSTED_PROXY_CIDRS"); raw != "" {
+		c.Auth.TrustedProxies = nil
+		for _, value := range strings.Split(raw, ",") {
+			prefix, err := netip.ParsePrefix(strings.TrimSpace(value))
+			if err != nil {
+				return c, fmt.Errorf("AUTH_TRUSTED_PROXY_CIDRS: %w", err)
+			}
+			c.Auth.TrustedProxies = append(c.Auth.TrustedProxies, prefix)
+		}
 	}
 	c.Auth.BootstrapEmail = strings.ToLower(strings.TrimSpace(get("AUTH_EMAIL")))
 	c.Auth.BootstrapPassword = get("AUTH_PASSWORD")

@@ -201,7 +201,7 @@ def deploy(args):
         )
         remote.run(f"docker rm -f {APP_CONTAINER} >/dev/null 2>&1 || true", quiet=True)
         remote.run(
-            f"docker run -d --name {APP_CONTAINER} --restart unless-stopped --network {NETWORK} --env-file {REMOTE_DIR}/.env.runtime "
+            f"docker run -d --init --name {APP_CONTAINER} --restart unless-stopped --network {NETWORK} --env-file {REMOTE_DIR}/.env.runtime "
             f"--shm-size=1g --security-opt no-new-privileges:true -p 127.0.0.1:{HOST_PORT}:8080 "
             f"-v tender_radar_documents:/app/tender_documents {IMAGE}"
         )

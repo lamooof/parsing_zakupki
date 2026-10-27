@@ -95,6 +95,7 @@ type idArgs struct {
 	ID int64 `json:"id" jsonschema:"ID записи"`
 }
 type listTenderArgs struct {
+	Sort      string `json:"sort,omitempty"`
 	ProfileID int64  `json:"profile_id,omitempty"`
 	Query     string `json:"query,omitempty"`
 	Limit     int    `json:"limit,omitempty"`
@@ -140,7 +141,7 @@ func (s *Server) newMCP(admin bool) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "Тендерный радар", Version: "1.0.0"}, nil)
 	apiTool(s, server, "current_user", "Текущий пользователь и адрес MCP", "GET", fixed[noArgs]("/api/me"), nil)
 	apiTool(s, server, "list_tenders", "Закупки с поиском и пагинацией. Используйте limit и offset.", "GET", func(a listTenderArgs) string {
-		return "/api/tenders?" + url.Values{"q": {a.Query}, "profile_id": {strconv.FormatInt(a.ProfileID, 10)}, "limit": {strconv.Itoa(a.Limit)}, "offset": {strconv.Itoa(a.Offset)}}.Encode()
+		return "/api/tenders?" + url.Values{"q": {a.Query}, "sort": {a.Sort}, "profile_id": {strconv.FormatInt(a.ProfileID, 10)}, "limit": {strconv.Itoa(a.Limit)}, "offset": {strconv.Itoa(a.Offset)}}.Encode()
 	}, nil)
 	apiTool(s, server, "get_tender", "Карточка закупки и метаданные документов", "GET", func(a idArgs) string { return fmt.Sprintf("/api/tenders/%d", a.ID) }, nil)
 	apiTool(s, server, "summary", "Сводка по закупкам", "GET", fixed[noArgs]("/api/summary"), nil)
@@ -160,8 +161,10 @@ func (s *Server) newMCP(admin bool) http.Handler {
 	apiTool(s, server, "revoke_key", "Отозвать собственный API/MCP-ключ", "DELETE", func(a idArgs) string { return fmt.Sprintf("/api/keys/%d", a.ID) }, nil)
 	apiTool(s, server, "list_connections", "Собственные OAuth-подключения", "GET", fixed[noArgs]("/api/oauth/connections"), nil)
 	apiTool(s, server, "disconnect_oauth", "Отозвать собственное OAuth-подключение", "DELETE", func(a connectionArgs) string { return "/api/oauth/connections/" + url.PathEscape(a.ClientID) }, nil)
+	apiTool(s, server, "prepare_documents", "Получить или повторно загрузить все документы закупки в фоновой очереди; статус доступен в get_tender", "POST", func(a idArgs) string { return fmt.Sprintf("/api/tenders/%d/documents/refresh", a.ID) }, nil)
 	s.addMCPDocuments(server)
 	if admin {
+		apiTool(s, server, "prepare_all_documents", "Поставить документы всех сохранённых закупок в фоновую очередь", "POST", fixed[noArgs]("/api/documents/prepare"), nil)
 		apiTool(s, server, "list_users", "Список пользователей (администратор)", "GET", fixed[noArgs]("/api/users"), nil)
 		apiTool(s, server, "update_user", "Роль admin/member и включение доступа. Отключение отзывает все токены пользователя.", "PATCH", func(a userArgs) string { return fmt.Sprintf("/api/users/%d", a.ID) }, func(a userArgs) any { return map[string]any{"role": a.Role, "active": a.Active} })
 		apiTool(s, server, "list_invitations", "Список приглашений", "GET", fixed[noArgs]("/api/invitations"), nil)

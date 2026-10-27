@@ -217,10 +217,7 @@ func (s *Store) StartRun(ctx context.Context, id int64) error {
 
 func (s *Store) FinishRun(ctx context.Context, id int64, stats any, runErr error, newCount int) error {
 	b, _ := json.Marshal(stats)
-	status, message := "completed", ""
-	if runErr != nil {
-		status, message = "failed", runErr.Error()
-	}
+	status, message := runOutcome(b, runErr)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

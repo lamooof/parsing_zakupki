@@ -135,10 +135,10 @@ SDK: https://go.sdk.modelcontextprotocol.io/protocol/
 | Поиск и задания | `start_search`, `current_job`, `list_runs`, `get_run` |
 | Мониторинги | `list_monitors`, `create_monitor`, `update_monitor`, `set_monitor_active`, `delete_monitor`, `run_monitor` |
 | Уведомления | `test_notification` |
-| Документы | `read_document` и ресурсы `tender://documents/{tender_id}/{index}` |
+| Документы | `prepare_documents`, `read_document` и ресурсы `tender://documents/{tender_id}/{index}` |
 | Собственные ключи | `list_keys`, `create_key`, `revoke_key` |
 | Собственные подключения | `list_connections`, `disconnect_oauth` |
-| Администратор | `list_users`, `update_user`, `list_invitations`, `create_invitation`, `revoke_invitation`, `purge_documents` |
+| Администратор | `list_users`, `update_user`, `list_invitations`, `create_invitation`, `revoke_invitation`, `purge_documents`, `prepare_all_documents` |
 
 Инструменты используют те же HTTP-обработчики и проверки прав, что и интерфейс.
 Административные инструменты не включаются в список участника.
@@ -184,3 +184,12 @@ Bearer MCP, чтение документов, OAuth PKCE, ротация/отз
 можно выполнить `python3 deploy.py --reuse-runtime`: скрипт собирает статический
 Linux amd64 бинарник и заменяет его в текущем runtime-образе сервера. При изменении
 Chromium, сертификатов или системных пакетов используйте обычную полную сборку.
+
+Документы загружаются отдельным фоновым обработчиком. `document_job` в карточке
+показывает очередь, число попыток, результат и ошибку. Для автоматических профилей
+предусмотрены повторные попытки и суточная повторная проверка; локальные файлы
+не скачиваются повторно, если уже сохранены. `POST /api/documents/prepare`
+(администратор) ставит все имеющиеся закупки в очередь;
+`POST /api/tenders/{id}/documents/refresh` обновляет одну закупку.
+Сортировка `/api/tenders`: `sort=relevance` (по умолчанию) или `sort=date`.
+Поле `relevance` содержит объяснимую предварительную оценку, не процент точности.

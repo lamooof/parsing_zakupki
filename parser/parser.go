@@ -180,7 +180,7 @@ func ParseCardHTML(cardHTML string, page int, selectors config.Selectors) (datab
 	}
 	t := database.Tender{PurchaseNumber: purchaseNumber, Title: firstText(root, selectors.Title), Customer: firstText(root, selectors.Customer), Price: price, PriceString: priceString, PublishDate: firstText(root, selectors.PublishDate), Status: firstText(root, selectors.Status), URL: u, ProcedureID: procedureID, NMCK: price, PageNumber: page, CreatedAt: time.Now().UTC().Format("2006-01-02T15:04:05")}
 	if t.Status == "" {
-		t.Status = "active"
+		t.Status = "unknown"
 	}
 	raw, _ := json.Marshal(map[string]any{"purchase_number": t.PurchaseNumber, "title": t.Title, "customer": t.Customer, "price": priceString, "publish_date": t.PublishDate, "status": t.Status, "url": t.URL})
 	t.RawData = string(raw)
@@ -199,6 +199,20 @@ func (s *Scraper) parsePage(ctx context.Context, page int) ([]database.Tender, e
 	err := chromedp.Run(pageCtx, chromedp.Navigate(BuildPageURL(page, s.cfg)), chromedp.WaitReady("body", chromedp.ByQuery), chromedp.Sleep(2*time.Second), chromedp.Evaluate(cardHTMLScript(s.cfg.Selectors.RegistryEntry), &cards))
 	if err != nil {
 		return nil, err
+	}
+	if len(cards) == 0 {
+		var body string
+		if err := chromedp.Run(pageCtx, chromedp.Text("body", &body, chromedp.ByQuery)); err != nil {
+			return nil, err
+		}
+		body = strings.ToLower(body)
+		confirmedEmpty := false
+		for _, message := range []string{"поиск не дал результатов", "ничего не найдено", "записей не найдено", "не найдено результатов", "по вашему запросу не найдено"} {
+			confirmedEmpty = confirmedEmpty || strings.Contains(body, message)
+		}
+		if !confirmedEmpty {
+			return nil, fmt.Errorf("ЕИС не вернула карточки и не подтвердила отсутствие результатов")
+		}
 	}
 	out := make([]database.Tender, 0, len(cards))
 	for _, h := range cards {

@@ -31,4 +31,4 @@ $('#search-preset').onchange=event=>{
 };
 async function loadQueue(){try{const data=await json('/api/runs?limit=200');const queued=data.items.filter(r=>r.status==='queued').length,running=data.items.filter(r=>r.status==='running').length;$('#queue-status').textContent=queued||running?`Выполняется: ${running} · в очереди: ${queued}. Поиски обрабатываются последовательно.`:'Очередь свободна. Мониторинги запускаются по расписанию.'}catch(err){$('#queue-status').textContent=err.message}}
 (async()=>{try{const data=await json('/search-presets.json');searchPresets=data.items;$('#search-preset').innerHTML+='<option disabled>Подготовленные направления</option>'+data.items.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}catch(err){$('#preset-description').textContent=err.message}})();
-loadQueue();setInterval(()=>{loadMonitors();loadQueue()},30000);
+loadQueue();setInterval(()=>{loadMonitors();loadQueue();if(!$('#tenders').hidden)load()},30000);

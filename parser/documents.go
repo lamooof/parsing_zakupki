@@ -162,6 +162,12 @@ func (s *Scraper) discoverDocumentLinks(ctx context.Context, tender database.Ten
 	if err != nil {
 		return nil, fmt.Errorf("open tender page: %w", err)
 	}
+	if !strings.Contains(html, normalizePurchaseNumber(tender.PurchaseNumber)) {
+		return nil, errors.New("ЕИС не вернула карточку запрошенной закупки")
+	}
+	if err := s.saveSourceDetails(ctx, tender.PurchaseNumber, html); err != nil {
+		return nil, err
+	}
 	pages := []documentLink{{Name: "Карточка закупки", URL: location}}
 	pages = append(pages, extractTenderTabs(html, location, tender.PurchaseNumber)...)
 	pageSeen := map[string]bool{}
@@ -189,6 +195,9 @@ func (s *Scraper) discoverDocumentLinks(ctx context.Context, tender database.Ten
 		}
 	}
 	sort.SliceStable(links, func(i, j int) bool { return links[i].URL < links[j].URL })
+	if len(links) == 0 {
+		pageErrors = append(pageErrors, errors.New("ЕИС не предоставила ссылки на файлы; требуется повторная проверка"))
+	}
 	return links, errors.Join(pageErrors...)
 }
 
@@ -287,13 +296,18 @@ func (s *Scraper) downloadDocument(ctx context.Context, purchaseNumber string, l
 	doc.Path = path
 	doc.Size = size
 	doc.ContentType = contentType
+	if contentType == "application/download" || contentType == "application/octet-stream" || contentType == "" {
+		if known := DocumentContentType(name); known != "" {
+			doc.ContentType = known
+		}
+	}
 	doc.SHA256 = hex.EncodeToString(hash.Sum(nil))
 	doc.DownloadedAt = time.Now().UTC().Format(time.RFC3339)
 	doc.Status = "downloaded"
 	doc.Error = ""
 	if s.s3 != nil && s.s3.Enabled() {
 		doc.ObjectKey = filepath.ToSlash(filepath.Join(purchaseNumber, filepath.Base(path)))
-		if err = s.s3.Upload(ctx, path, doc.ObjectKey, contentType); err != nil {
+		if err = s.s3.Upload(ctx, path, doc.ObjectKey, doc.ContentType); err != nil {
 			doc.ObjectKey = ""
 			doc.Error = "S3: " + err.Error()
 			s.log.Warn("документ сохранён локально, но не загружен в S3", "path", path, "error", err)
@@ -363,4 +377,8 @@ func (s *Scraper) downloadDiscoveredDocuments(ctx context.Context, purchaseNumbe
 		}
 	}
 	return result, errors.Join(downloadErrors...)
+}
+
+func DocumentContentType(name string) string {
+	return map[string]string{".pdf": "application/pdf", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".doc": "application/msword", ".xls": "application/vnd.ms-excel", ".zip": "application/zip", ".rar": "application/vnd.rar", ".txt": "text/plain; charset=utf-8", ".xml": "application/xml", ".rtf": "application/rtf"}[strings.ToLower(filepath.Ext(name))]
 }

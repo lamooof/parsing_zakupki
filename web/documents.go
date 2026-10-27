@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"zakupki-parser/parser"
 )
 
 func (s *Server) downloadDocument(w http.ResponseWriter, r *http.Request) {
@@ -39,12 +40,20 @@ func (s *Server) downloadDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	defer reader.Close()
 	contentType := doc.ContentType
-	if contentType == "" {
-		contentType = "application/octet-stream"
+	if contentType == "" || contentType == "application/download" || contentType == "application/octet-stream" {
+		contentType = parser.DocumentContentType(doc.Name)
+		if contentType == "" {
+			contentType = "application/octet-stream"
+		}
+	}
+	if doc.Size > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(doc.Size, 10))
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": doc.Name}))
-	_, _ = io.Copy(w, reader)
+	if _, err = io.Copy(w, reader); err != nil {
+		s.log.Warn("скачивание документа прервано", "tender_id", id, "index", index, "error", err)
+	}
 }
 
 func (s *Server) syncDocuments() {

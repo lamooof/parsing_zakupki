@@ -54,6 +54,7 @@ func New(ctx context.Context, cfg config.Config, store *database.Store, log *slo
 	s.setupIntegrations()
 	s.routes()
 	go s.syncDocuments()
+	go s.runDocumentQueue()
 	go s.runQueue()
 	go s.scheduleMonitors()
 	if ids, err := store.RecoverPendingRuns(ctx); err != nil {
@@ -104,6 +105,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/keys/{id}", s.revokeAPIKey)
 	s.mux.HandleFunc("GET /api/tenders/{id}/documents/{index}", s.downloadDocument)
 	s.mux.HandleFunc("POST /api/documents/purge", s.purgeDocuments)
+	s.mux.HandleFunc("POST /api/documents/prepare", s.prepareAllDocuments)
+	s.mux.HandleFunc("POST /api/tenders/{id}/documents/refresh", s.prepareTenderDocuments)
 }
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -122,7 +125,7 @@ func (s *Server) tenders(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 	profileID, _ := strconv.ParseInt(r.URL.Query().Get("profile_id"), 10, 64)
-	filters := database.Filters{Limit: limit, Offset: offset, Query: r.URL.Query().Get("q"), ProfileID: profileID}
+	filters := database.Filters{Limit: limit, Offset: offset, Query: r.URL.Query().Get("q"), ProfileID: profileID, Sort: r.URL.Query().Get("sort")}
 	items, e := s.store.List(r.Context(), filters)
 	if e != nil {
 		writeJSON(w, 500, map[string]string{"error": e.Error()})
@@ -131,6 +134,10 @@ func (s *Server) tenders(w http.ResponseWriter, r *http.Request) {
 	total, e := s.store.CountFiltered(r.Context(), filters)
 	if e != nil {
 		writeJSON(w, 500, map[string]string{"error": e.Error()})
+		return
+	}
+	if err := s.store.AttachDocumentJobs(r.Context(), items); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "Не удалось прочитать состояние документов"})
 		return
 	}
 	for i := range items {

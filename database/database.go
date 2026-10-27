@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"zakupki-parser/relevance"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -33,36 +34,39 @@ type Document struct {
 	ObjectKey    string `json:"object_key,omitempty"`
 }
 type Tender struct {
-	ID                int64      `json:"id,omitempty"`
-	PurchaseNumber    string     `json:"purchase_number"`
-	Title             string     `json:"title"`
-	Customer          string     `json:"customer"`
-	Price             float64    `json:"price"`
-	PriceString       string     `json:"price_str,omitempty"`
-	PublishDate       string     `json:"publish_date,omitempty"`
-	EndDate           string     `json:"end_date,omitempty"`
-	UpdateDate        string     `json:"update_date,omitempty"`
-	Status            string     `json:"status"`
-	URL               string     `json:"url"`
-	ProcedureID       string     `json:"procedure_id,omitempty"`
-	ProcedureType     string     `json:"procedure_type,omitempty"`
-	Law               string     `json:"law,omitempty"`
-	Timezone          string     `json:"timezone,omitempty"`
-	ObjectDescription string     `json:"object_description,omitempty"`
-	Region            string     `json:"region,omitempty"`
-	NMCK              float64    `json:"nmck,omitempty"`
-	NMCKString        string     `json:"nmck_str,omitempty"`
-	CustomerINN       string     `json:"customer_inn,omitempty"`
-	CustomerKPP       string     `json:"customer_kpp,omitempty"`
-	ContactInfo       string     `json:"contact_info,omitempty"`
-	Documents         []Document `json:"documents,omitempty"`
-	ETPList           []string   `json:"etp_list,omitempty"`
-	RevisionHistory   []Revision `json:"revision_history,omitempty"`
-	RawData           string     `json:"raw_data,omitempty"`
-	PageNumber        int        `json:"page_number,omitempty"`
-	CreatedAt         string     `json:"created_at,omitempty"`
+	Relevance         relevance.Result `json:"relevance"`
+	DocumentJob       *DocumentJob     `json:"document_job,omitempty"`
+	ID                int64            `json:"id,omitempty"`
+	PurchaseNumber    string           `json:"purchase_number"`
+	Title             string           `json:"title"`
+	Customer          string           `json:"customer"`
+	Price             float64          `json:"price"`
+	PriceString       string           `json:"price_str,omitempty"`
+	PublishDate       string           `json:"publish_date,omitempty"`
+	EndDate           string           `json:"end_date,omitempty"`
+	UpdateDate        string           `json:"update_date,omitempty"`
+	Status            string           `json:"status"`
+	URL               string           `json:"url"`
+	ProcedureID       string           `json:"procedure_id,omitempty"`
+	ProcedureType     string           `json:"procedure_type,omitempty"`
+	Law               string           `json:"law,omitempty"`
+	Timezone          string           `json:"timezone,omitempty"`
+	ObjectDescription string           `json:"object_description,omitempty"`
+	Region            string           `json:"region,omitempty"`
+	NMCK              float64          `json:"nmck,omitempty"`
+	NMCKString        string           `json:"nmck_str,omitempty"`
+	CustomerINN       string           `json:"customer_inn,omitempty"`
+	CustomerKPP       string           `json:"customer_kpp,omitempty"`
+	ContactInfo       string           `json:"contact_info,omitempty"`
+	Documents         []Document       `json:"documents,omitempty"`
+	ETPList           []string         `json:"etp_list,omitempty"`
+	RevisionHistory   []Revision       `json:"revision_history,omitempty"`
+	RawData           string           `json:"raw_data,omitempty"`
+	PageNumber        int              `json:"page_number,omitempty"`
+	CreatedAt         string           `json:"created_at,omitempty"`
 }
 type Filters struct {
+	Sort                    string
 	ProfileID               int64
 	Limit, Offset           int
 	Status, Customer, Query string
@@ -138,7 +142,13 @@ CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id,created_at DESC
 	if _, e := s.db.ExecContext(ctx, apiKeySchema); e != nil {
 		return fmt.Errorf("initialize API keys postgres: %w", e)
 	}
-	return s.initIdentity(ctx)
+	if err := s.initIdentity(ctx); err != nil {
+		return err
+	}
+	if err := s.initDocumentJobs(ctx); err != nil {
+		return err
+	}
+	return s.repairRunHealth(ctx)
 }
 
 func NormalizePrice(v any) (float64, error) {
@@ -337,6 +347,9 @@ func scanTender(scan func(...any) error) (Tender, error) {
 	t.EndDate = ed.String
 	t.UpdateDate = ud.String
 	t.Status = st.String
+	if t.Status == "active" {
+		t.Status = "unknown"
+	}
 	t.ProcedureID = pr.String
 	t.ProcedureType = pt.String
 	t.Law = law.String
@@ -359,6 +372,7 @@ func scanTender(scan func(...any) error) (Tender, error) {
 	if revs.Valid {
 		_ = json.Unmarshal([]byte(revs.String), &t.RevisionHistory)
 	}
+	t.Relevance = relevance.Evaluate(t.Title, t.ObjectDescription, t.PublishDate, t.EndDate)
 	return t, nil
 }
 func (s *Store) ByID(ctx context.Context, id int64) (Tender, error) {
@@ -394,7 +408,11 @@ func (s *Store) List(ctx context.Context, f Filters) ([]Tender, error) {
 	if f.MaxPrice != nil {
 		q += " AND price <= " + add(*f.MaxPrice)
 	}
-	q += " ORDER BY CASE WHEN publish_date ~ '^\\d{2}\\.\\d{2}\\.\\d{4}$' THEN to_date(publish_date,'DD.MM.YYYY') END DESC NULLS LAST, id DESC LIMIT " + add(f.Limit) + " OFFSET " + add(f.Offset)
+	q += " ORDER BY "
+	if f.Sort != "date" {
+		q += relevance.SQL("title", "object_description", "publish_date", "end_date") + " DESC, "
+	}
+	q += "CASE WHEN publish_date ~ '^\\d{2}\\.\\d{2}\\.\\d{4}$' THEN to_date(publish_date,'DD.MM.YYYY') END DESC NULLS LAST, id DESC LIMIT " + add(f.Limit) + " OFFSET " + add(f.Offset)
 	rows, e := s.db.QueryContext(ctx, q, a...)
 	if e != nil {
 		return nil, e

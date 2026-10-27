@@ -409,7 +409,7 @@ func (s *Server) executeRun(id int64) {
 		cfg.Search.SearchString = keyword
 		cfg.Parser.MaxPages = spec.Depth
 		cfg.Parser.ParseFullPages = spec.FullCards
-		cfg.Parser.DownloadDocuments = spec.Documents
+		cfg.Parser.DownloadDocuments = false
 		cfg.Search.AF, cfg.Search.CA, cfg.Search.PC, cfg.Search.PA = "", "", "", ""
 		for _, stage := range spec.Stages {
 			switch stage {
@@ -426,6 +426,13 @@ func (s *Server) executeRun(id int64) {
 		cfg.Search.PublishDateFrom = formatEISDate(spec.PublishDateFrom)
 		cfg.Search.PublishDateTo = formatEISDate(spec.PublishDateTo)
 		scraper := parser.New(cfg, s.store, s.log)
+		if run.ProfileID == nil && spec.Documents {
+			scraper.WithObserver(func(_ database.Tender, tenderID int64) {
+				if e := s.store.QueueTenderDocuments(s.root, tenderID); e != nil {
+					s.log.Error("очередь документов", "error", e)
+				}
+			})
+		}
 		if run.ProfileID != nil {
 			profileID := *run.ProfileID
 			scraper.WithObserver(func(t database.Tender, tenderID int64) {
@@ -458,8 +465,8 @@ func (s *Server) executeRun(id int64) {
 	aggregate.DurationSec = finished.Sub(started).Seconds()
 	if observeErr != nil {
 		err = observeErr
-	} else if aggregate.Failed > 0 && aggregate.Success == 0 {
-		err = errors.New("не удалось получить страницы закупок")
+	} else if aggregate.Failed > 0 {
+		err = fmt.Errorf("обход завершён с ошибками: %d; успешных страниц: %d. Часть результатов могла не загрузиться", aggregate.Failed, aggregate.Success)
 	}
 	if finishErr := s.store.FinishRun(s.root, id, aggregate, err, len(newItems)); finishErr != nil {
 		s.log.Error("не удалось завершить задание", "run_id", id, "error", finishErr)
@@ -474,7 +481,7 @@ func (s *Server) executeRun(id int64) {
 		s.job.Error = ""
 	}
 	s.mu.Unlock()
-	if run.ProfileID != nil && len(newItems) > 0 && err == nil {
+	if run.ProfileID != nil && len(newItems) > 0 && (err == nil || aggregate.Success > 0) {
 		if notifyErr := s.queueNotifications(*run.ProfileID, id, newItems); notifyErr != nil {
 			s.log.Error("не удалось создать уведомления", "run_id", id, "error", notifyErr)
 		}

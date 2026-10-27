@@ -1,6 +1,9 @@
 package web
 
-import "net/http"
+import (
+	"net/http"
+	"zakupki-parser/database"
+)
 
 func (s *Server) tenderDetails(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
@@ -13,6 +16,12 @@ func (s *Server) tenderDetails(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "Закупка не найдена"})
 		return
 	}
+	items := []database.Tender{t}
+	if err = s.store.AttachDocumentJobs(r.Context(), items); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "Не удалось прочитать состояние документов"})
+		return
+	}
+	t = items[0]
 	for i := range t.Documents {
 		t.Documents[i].Path = ""
 		t.Documents[i].ObjectKey = ""

@@ -147,7 +147,7 @@ func (p proxyPool) check(ctx context.Context, proxyURL string) error {
 	return nil
 }
 
-func (p proxyPool) working(ctx context.Context) []string {
+func (p proxyPool) probeWorking(ctx context.Context) []string {
 	candidates := p.candidates(ctx)
 	if len(candidates) == 0 {
 		return nil
@@ -185,4 +185,29 @@ func (p proxyPool) working(ctx context.Context) []string {
 	}
 	p.log.Info("проверка прокси завершена", "candidates", len(candidates), "working", len(working))
 	return working
+}
+
+var workingProxyCache struct {
+	sync.Mutex
+	key   string
+	until time.Time
+	items []string
+}
+
+func (p proxyPool) working(ctx context.Context) []string {
+	key := fmt.Sprintf("%v|%v|%d|%d|%v|%t", p.cfg.ProxySources, p.cfg.ProxySeeds, p.cfg.ProxyMaxCandidates, p.cfg.ProxyMaxWorking, p.cfg.ProxyCheckTimeout, p.cfg.IgnoreCertificateErrors)
+	workingProxyCache.Lock()
+	defer workingProxyCache.Unlock()
+	if workingProxyCache.key == key && time.Now().Before(workingProxyCache.until) {
+		return append([]string(nil), workingProxyCache.items...)
+	}
+	items := p.probeWorking(ctx)
+	ttl := 5 * time.Minute
+	if len(items) == 0 {
+		ttl = 30 * time.Second
+	}
+	workingProxyCache.key = key
+	workingProxyCache.items = items
+	workingProxyCache.until = time.Now().Add(ttl)
+	return append([]string(nil), items...)
 }

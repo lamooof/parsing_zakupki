@@ -84,8 +84,6 @@ def runtime_env(values, db_password, monitor_key):
         "POSTGRES_PASSWORD": db_password,
         "DATABASE_URL": f"postgres://zakupki:{db_password}@{DB_CONTAINER}:5432/zakupki?sslmode=disable",
         "HTTP_ADDR": ":8080",
-        "ZAKUPKI_BROWSER_PATH": "/usr/bin/chromium",
-        "ZAKUPKI_HEADLESS": "true",
         "ZAKUPKI_PROXY_ENABLED": values.get("ZAKUPKI_PROXY_ENABLED", "true"),
         "ZAKUPKI_PROXY_SOURCES": values.get("ZAKUPKI_PROXY_SOURCES", ""),
         "ZAKUPKI_PROXY_SEEDS": values.get("ZAKUPKI_PROXY_SEEDS", ""),
@@ -202,7 +200,7 @@ def deploy(args):
         remote.run(f"docker rm -f {APP_CONTAINER} >/dev/null 2>&1 || true", quiet=True)
         remote.run(
             f"docker run -d --init --name {APP_CONTAINER} --restart unless-stopped --network {NETWORK} --env-file {REMOTE_DIR}/.env.runtime "
-            f"--shm-size=1g --security-opt no-new-privileges:true -p 127.0.0.1:{HOST_PORT}:8080 "
+            f"--security-opt no-new-privileges:true -p 127.0.0.1:{HOST_PORT}:8080 "
             f"-v tender_radar_documents:/app/tender_documents {IMAGE}"
         )
         remote.run(

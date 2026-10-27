@@ -21,8 +21,6 @@ services:
     environment:
       DATABASE_URL: postgres://zakupki:zakupki@postgres:5432/zakupki?sslmode=disable
       HTTP_ADDR: :8080
-      ZAKUPKI_BROWSER_PATH: /usr/bin/chromium
-      ZAKUPKI_HEADLESS: "true"
       ZAKUPKI_PROXY_ENABLED: ${ZAKUPKI_PROXY_ENABLED:-true}
       ZAKUPKI_PROXY_SOURCES: ${ZAKUPKI_PROXY_SOURCES:-}
       ZAKUPKI_PROXY_SEEDS: ${ZAKUPKI_PROXY_SEEDS:-}
@@ -54,7 +52,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    shm_size: 1gb
     init: true
     security_opt:
       - no-new-privileges:true

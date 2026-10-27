@@ -20,11 +20,11 @@ func (s *Scraper) FetchDocuments(ctx context.Context, t database.Tender) ([]data
 	if s.cfg.Parser.ProxyEnabled {
 		proxies = (proxyPool{cfg: s.cfg.Parser, log: s.log}).working(ctx)
 	}
-	revolver := newBrowserRevolver(ctx, s, proxies)
+	revolver := newHTTPRevolver(ctx, s, proxies)
 	defer revolver.close()
 	result := t.Documents
 	var lastErr error
-	for attempt := 0; attempt < min(3, len(revolver.routes)); attempt++ {
+	for attempt := 0; attempt < len(revolver.routes); attempt++ {
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}

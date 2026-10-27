@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/chromedp/chromedp"
 	"zakupki-parser/database"
 )
 
@@ -142,28 +141,13 @@ func extractFileLinks(pageHTML, pageURL, source string) []documentLink {
 	return out
 }
 
-func (s *Scraper) browserPageHTML(ctx context.Context, target string) (string, string, error) {
-	pageCtx, cancel := context.WithTimeout(ctx, s.cfg.Parser.PageLoadTimeout)
-	defer cancel()
-	var html, location string
-	if err := chromedp.Run(pageCtx,
-		chromedp.Navigate(target),
-		chromedp.WaitReady("body", chromedp.ByQuery),
-		chromedp.OuterHTML("html", &html, chromedp.ByQuery),
-		chromedp.Location(&location),
-	); err != nil {
-		return "", "", err
-	}
-	return html, location, nil
-}
-
 func (s *Scraper) discoverDocumentLinks(ctx context.Context, tender database.Tender) ([]documentLink, error) {
-	html, location, err := s.browserPageHTML(ctx, tender.URL)
+	html, location, err := s.pageHTML(ctx, tender.URL)
 	if err != nil {
 		return nil, fmt.Errorf("open tender page: %w", err)
 	}
-	if !strings.Contains(html, normalizePurchaseNumber(tender.PurchaseNumber)) {
-		return nil, errors.New("ЕИС не вернула карточку запрошенной закупки")
+	if _, err := tenderPage(html, tender.PurchaseNumber); err != nil {
+		return nil, err
 	}
 	if err := s.saveSourceDetails(ctx, tender.PurchaseNumber, html); err != nil {
 		return nil, err
@@ -181,11 +165,15 @@ func (s *Scraper) discoverDocumentLinks(ctx context.Context, tender database.Ten
 		pageSeen[page.URL] = true
 		pageHTML, actualURL := html, location
 		if page.URL != location {
-			pageHTML, actualURL, err = s.browserPageHTML(ctx, page.URL)
+			pageHTML, actualURL, err = s.pageHTML(ctx, page.URL)
 			if err != nil {
 				pageErrors = append(pageErrors, fmt.Errorf("%s: %w", page.Name, err))
 				continue
 			}
+		}
+		if _, err := tenderPage(pageHTML, tender.PurchaseNumber); err != nil {
+			pageErrors = append(pageErrors, fmt.Errorf("%s: %w", page.Name, err))
+			continue
 		}
 		for _, link := range extractFileLinks(pageHTML, actualURL, page.Name) {
 			if !fileSeen[link.URL] {
@@ -252,7 +240,7 @@ func (s *Scraper) downloadDocument(ctx context.Context, purchaseNumber string, l
 	if err != nil {
 		return doc, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/128 Safari/537.36")
+	req.Header.Set("User-Agent", userAgent)
 	resp, err := s.http.Do(req)
 	if err != nil {
 		return doc, err

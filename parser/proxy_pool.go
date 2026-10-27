@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -15,11 +16,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/PuerkitoBio/goquery"
 	xproxy "golang.org/x/net/proxy"
 	"zakupki-parser/config"
 )
 
-const proxyProbeURL = "https://zakupki.gov.ru/epz/main/public/home.html"
+const proxyProbeURL = "https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString=LLM&pageNumber=1&recordsPerPage=_10"
 
 var (
 	defaultProxySeeds = []string{
@@ -42,7 +44,7 @@ type proxyPool struct {
 }
 
 func newHTTPClient(proxyURL string, timeout time.Duration, insecure bool) (*http.Client, error) {
-	transport := &http.Transport{TLSHandshakeTimeout: timeout, DisableKeepAlives: true}
+	transport := &http.Transport{TLSHandshakeTimeout: timeout, DialContext: (&net.Dialer{Timeout: min(timeout, 10*time.Second)}).DialContext}
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: insecure} //nolint:gosec
 	if proxyURL != "" {
 		u, err := url.Parse(proxyURL)
@@ -67,7 +69,8 @@ func newHTTPClient(proxyURL string, timeout time.Duration, insecure bool) (*http
 			return nil, fmt.Errorf("unsupported proxy scheme %q", u.Scheme)
 		}
 	}
-	return &http.Client{Timeout: timeout, Transport: transport}, nil
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{Timeout: timeout, Transport: transport, Jar: jar}, nil
 }
 
 func normalizeProxy(raw string) string {
@@ -130,19 +133,18 @@ func (p proxyPool) check(ctx context.Context, proxyURL string) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxyProbeURL, nil)
+	defer client.CloseIdleConnections()
+	scraper := &Scraper{cfg: config.Config{Parser: p.cfg}, http: client}
+	markup, _, err := scraper.pageHTML(ctx, proxyProbeURL)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 Chrome/128 Safari/537.36")
-	resp, err := client.Do(req)
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(markup))
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	_, _ = io.CopyN(io.Discard, resp.Body, 1024)
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("EIS returned HTTP %d", resp.StatusCode)
+	if doc.Find(".registry-entry__form").Length() == 0 && !confirmedEmptySearch(doc) {
+		return fmt.Errorf("ЕИС не вернула поисковую выдачу")
 	}
 	return nil
 }

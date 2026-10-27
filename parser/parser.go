@@ -14,7 +14,6 @@ import (
 	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/chromedp/chromedp"
 	"zakupki-parser/config"
 	"zakupki-parser/database"
 	"zakupki-parser/source"
@@ -197,33 +196,24 @@ func ParseCardHTML(cardHTML string, page int, selectors config.Selectors) (datab
 	return t, nil
 }
 
-func cardHTMLScript(selector string) string {
-	b, _ := json.Marshal(selector)
-	return fmt.Sprintf(`Array.from(document.querySelectorAll(%s)).map(e => e.outerHTML)`, b)
-}
-
 func (s *Scraper) parsePage(ctx context.Context, page int) ([]database.Tender, error) {
-	pageCtx, cancel := context.WithTimeout(ctx, s.cfg.Parser.PageLoadTimeout)
-	defer cancel()
-	var cards []string
-	s.log.Info("страница поиска", "page", page, "url", BuildPageURL(page, s.cfg))
-	err := chromedp.Run(pageCtx, chromedp.Navigate(BuildPageURL(page, s.cfg)), chromedp.WaitReady("body", chromedp.ByQuery), chromedp.Sleep(2*time.Second), chromedp.Evaluate(cardHTMLScript(s.cfg.Selectors.RegistryEntry), &cards))
+	target := BuildPageURL(page, s.cfg)
+	s.log.Info("страница поиска", "page", page, "url", target)
+	markup, _, err := s.pageHTML(ctx, target)
 	if err != nil {
 		return nil, err
 	}
-	if len(cards) == 0 {
-		var body string
-		if err := chromedp.Run(pageCtx, chromedp.Text("body", &body, chromedp.ByQuery)); err != nil {
-			return nil, err
-		}
-		body = strings.ToLower(body)
-		confirmedEmpty := false
-		for _, message := range []string{"поиск не дал результатов", "ничего не найдено", "записей не найдено", "не найдено результатов", "по вашему запросу не найдено"} {
-			confirmedEmpty = confirmedEmpty || strings.Contains(body, message)
-		}
-		if !confirmedEmpty {
-			return nil, fmt.Errorf("ЕИС не вернула карточки и не подтвердила отсутствие результатов")
-		}
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(markup))
+	if err != nil {
+		return nil, err
+	}
+	var cards []string
+	doc.Find(s.cfg.Selectors.RegistryEntry).Each(func(_ int, card *goquery.Selection) {
+		html, _ := goquery.OuterHtml(card)
+		cards = append(cards, html)
+	})
+	if len(cards) == 0 && !confirmedEmptySearch(doc) {
+		return nil, fmt.Errorf("ЕИС не вернула карточки и не подтвердила отсутствие результатов")
 	}
 	out := make([]database.Tender, 0, len(cards))
 	for _, h := range cards {
@@ -239,22 +229,6 @@ func (s *Scraper) parsePage(ctx context.Context, page int) ([]database.Tender, e
 	return out, nil
 }
 
-type fullTender struct {
-	ProcedureType, Law, EndDate, UpdateDate, Timezone, ObjectDescription, Region, NMCKString, CustomerINN, CustomerKPP, ContactInfo string
-	NMCK                                                                                                                            float64
-	Documents                                                                                                                       []database.Document
-	ETPList                                                                                                                         []string
-	Revisions                                                                                                                       []database.Revision
-}
-
-func textJS(selector string) string {
-	b, _ := json.Marshal(selector)
-	return fmt.Sprintf(`(()=>{const e=document.querySelector(%s);return e?e.innerText.trim():""})()`, b)
-}
-func textsJS(selector string) string {
-	b, _ := json.Marshal(selector)
-	return fmt.Sprintf(`Array.from(document.querySelectorAll(%s)).map(e=>e.innerText.trim()).filter(Boolean)`, b)
-}
 func firstNonempty(v ...string) string {
 	for _, s := range v {
 		if s != "" {
@@ -263,44 +237,6 @@ func firstNonempty(v ...string) string {
 	}
 	return ""
 }
-func (s *Scraper) evalText(ctx context.Context, selectors ...string) string {
-	for _, q := range selectors {
-		var v string
-		if chromedp.Run(ctx, chromedp.Evaluate(textJS(q), &v)) == nil && v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func (s *Scraper) parseFull(ctx context.Context, t *database.Tender) error {
-	pageCtx, cancel := context.WithTimeout(ctx, s.cfg.Parser.PageLoadTimeout)
-	defer cancel()
-	if err := chromedp.Run(pageCtx, chromedp.Navigate(t.URL), chromedp.WaitReady("body", chromedp.ByQuery)); err != nil {
-		return err
-	}
-	t.ProcedureType = s.evalText(pageCtx, ".procedure-info-block .procedure-type", ".procedure-info-block .epz-procedure-type")
-	t.Law = s.evalText(pageCtx, ".procedure-info-block .law-name", ".procedure-info-block .fz-name")
-	t.CustomerINN = s.evalText(pageCtx, ".customer-info .inn")
-	t.CustomerKPP = s.evalText(pageCtx, ".customer-info .kpp")
-	t.Region = s.evalText(pageCtx, ".customer-info .region")
-	t.Timezone = s.evalText(pageCtx, ".customer-info .timezone")
-	t.NMCKString = s.evalText(pageCtx, ".price-block .nmck-value", ".price-block .price-value", ".nmck-block .nmck-value", ".nmck-block .price-value")
-	if t.NMCKString != "" {
-		if n, e := database.NormalizePrice(t.NMCKString); e == nil {
-			t.NMCK = n
-		}
-	}
-	t.EndDate = s.evalText(pageCtx, ".dates-block .end-date", ".dates-block .application-end-date", ".info-block .end-date", ".info-block .application-end-date")
-	t.UpdateDate = s.evalText(pageCtx, ".dates-block .update-date", ".dates-block .publish-date", ".info-block .update-date", ".info-block .publish-date")
-	t.ObjectDescription = s.evalText(pageCtx, ".object-description .description-text", ".object-description .lot-title", ".procurement-object .description-text", ".procurement-object .lot-title")
-	t.ContactInfo = s.evalText(pageCtx, ".contact-info .contact-text", ".customer-contact .contact-text")
-	var etps []string
-	_ = chromedp.Run(pageCtx, chromedp.Evaluate(textsJS(".etp-list .etp-item .etp-name, .electronic-platforms .etp-item .etp-name"), &etps))
-	t.ETPList = etps
-	return nil
-}
-
 func sanitizeFilename(v string) string {
 	v = strings.Map(func(r rune) rune {
 		if r < 32 {
@@ -344,7 +280,7 @@ func (s *Scraper) Run(ctx context.Context) (stats Stats) {
 	if s.cfg.Parser.ProxyEnabled {
 		proxies = (proxyPool{cfg: s.cfg.Parser, log: s.log}).working(ctx)
 	}
-	revolver := newBrowserRevolver(ctx, s, proxies)
+	revolver := newHTTPRevolver(ctx, s, proxies)
 	defer revolver.close()
 	attemptLimit := s.cfg.Parser.MaxRetries
 	if len(revolver.routes) > attemptLimit {

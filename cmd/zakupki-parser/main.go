@@ -34,7 +34,7 @@ func run() error {
 	databaseURL := flag.String("database-url", cfg.Parser.DatabaseURL, "PostgreSQL connection URL")
 	noFull := flag.Bool("no-full", false, "не открывать полные страницы")
 	noDocs := flag.Bool("no-documents", false, "не скачивать документы")
-	ignoreCertErrors := flag.Bool("ignore-cert-errors", cfg.Parser.IgnoreCertificateErrors, "игнорировать ошибки TLS-сертификата в Chrome")
+	ignoreCertErrors := flag.Bool("ignore-cert-errors", cfg.Parser.IgnoreCertificateErrors, "игнорировать ошибки TLS-сертификата")
 	flag.Parse()
 	cfg.Parser.MaxPages = *pages
 	cfg.Search.SearchString = *query

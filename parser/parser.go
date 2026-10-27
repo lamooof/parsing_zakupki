@@ -186,6 +186,8 @@ func ParseCardHTML(cardHTML string, page int, selectors config.Selectors) (datab
 	t.EndDate = snapshot.Deadline
 	t.UpdateDate = snapshot.Updated
 	t.Timezone = snapshot.Timezone
+	t.ObjectDescription = snapshot.Description
+	t.Customer = firstNonempty(snapshot.Customer, t.Customer)
 
 	if t.Status == "" {
 		t.Status = "unknown"

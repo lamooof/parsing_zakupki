@@ -47,3 +47,15 @@
 .meta .eligibility-excluded{color:#a63724;background:#ffe9e4}
 .meta .eligibility-accepted{color:#237348;background:#e8f7ed}
 .result-filters{flex-wrap:wrap}
+
+.tender-source{margin:14px 0;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.tender-source-field+.tender-source-field{margin-top:10px}
+.source-heading,.tender-source dt{color:var(--muted);font-size:11px;margin-bottom:3px}
+.tender-source dd,.tender-source p{margin:0;white-space:pre-line}
+.tender-source .source-missing{color:var(--muted)}
+.tender-source summary{cursor:pointer;list-style:none}
+.tender-source summary::-webkit-details-marker{display:none}
+.tender-source .source-toggle{display:block;color:var(--coral);font-size:12px;margin:4px 0}
+.tender-source .source-toggle::after{content:'Показать полностью ↓'}
+.tender-source details[open] .source-preview{display:none}
+.tender-source details[open] .source-toggle::after{content:'Свернуть ↑'}

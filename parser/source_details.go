@@ -11,5 +11,5 @@ func (s *Scraper) saveSourceDetails(ctx context.Context, number, pageHTML string
 		return nil
 	}
 	v := source.ParseHTML(pageHTML)
-	return s.store.ObserveSource(ctx, database.Tender{PurchaseNumber: number, Status: v.Status, EndDate: v.Deadline, PublishDate: v.Published, UpdateDate: v.Updated, Timezone: v.Timezone, ObjectDescription: v.Description})
+	return s.store.ObserveSource(ctx, database.Tender{PurchaseNumber: number, Customer: v.Customer, Status: v.Status, EndDate: v.Deadline, PublishDate: v.Published, UpdateDate: v.Updated, Timezone: v.Timezone, ObjectDescription: v.Description})
 }

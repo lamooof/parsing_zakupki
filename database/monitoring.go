@@ -9,28 +9,29 @@ import (
 )
 
 type SearchProfile struct {
-	ID                 int64      `json:"id"`
-	Name               string     `json:"name"`
-	Keywords           []string   `json:"keywords"`
-	Depth              int        `json:"depth"`
-	Stages             []string   `json:"stages"`
-	PublishDateFrom    string     `json:"publish_date_from,omitempty"`
-	PublishDateTo      string     `json:"publish_date_to,omitempty"`
-	FullCards          bool       `json:"full_cards"`
-	Documents          bool       `json:"documents"`
-	IntervalMinutes    int        `json:"interval_minutes"`
-	Active             bool       `json:"active"`
-	NotificationMode   string     `json:"notification_mode"`
-	WebhookURL         string     `json:"webhook_url,omitempty"`
-	TelegramChatID     string     `json:"telegram_chat_id,omitempty"`
-	TelegramConfigured bool       `json:"telegram_configured"`
-	TelegramToken      []byte     `json:"-"`
-	TelegramNonce      []byte     `json:"-"`
-	LastRunAt          *time.Time `json:"last_run_at,omitempty"`
-	NextRunAt          *time.Time `json:"next_run_at,omitempty"`
-	LastError          string     `json:"last_error,omitempty"`
-	LastNewCount       int        `json:"last_new_count"`
-	CreatedAt          time.Time  `json:"created_at"`
+	MaxPublicationAgeDays int        `json:"max_publication_age_days"`
+	ID                    int64      `json:"id"`
+	Name                  string     `json:"name"`
+	Keywords              []string   `json:"keywords"`
+	Depth                 int        `json:"depth"`
+	Stages                []string   `json:"stages"`
+	PublishDateFrom       string     `json:"publish_date_from,omitempty"`
+	PublishDateTo         string     `json:"publish_date_to,omitempty"`
+	FullCards             bool       `json:"full_cards"`
+	Documents             bool       `json:"documents"`
+	IntervalMinutes       int        `json:"interval_minutes"`
+	Active                bool       `json:"active"`
+	NotificationMode      string     `json:"notification_mode"`
+	WebhookURL            string     `json:"webhook_url,omitempty"`
+	TelegramChatID        string     `json:"telegram_chat_id,omitempty"`
+	TelegramConfigured    bool       `json:"telegram_configured"`
+	TelegramToken         []byte     `json:"-"`
+	TelegramNonce         []byte     `json:"-"`
+	LastRunAt             *time.Time `json:"last_run_at,omitempty"`
+	NextRunAt             *time.Time `json:"next_run_at,omitempty"`
+	LastError             string     `json:"last_error,omitempty"`
+	LastNewCount          int        `json:"last_new_count"`
+	CreatedAt             time.Time  `json:"created_at"`
 }
 
 type SearchRun struct {
@@ -55,13 +56,13 @@ type Delivery struct {
 	Attempts  int
 }
 
-const profileColumns = `id,name,keywords::text,depth,stages::text,COALESCE(publish_date_from,''),COALESCE(publish_date_to,''),full_cards,documents,interval_minutes,active,notification_mode,COALESCE(webhook_url,''),COALESCE(telegram_chat_id,''),telegram_token,telegram_nonce,last_run_at,next_run_at,COALESCE(last_error,''),last_new_count,created_at`
+const profileColumns = `id,name,keywords::text,depth,stages::text,COALESCE(publish_date_from,''),COALESCE(publish_date_to,''),full_cards,documents,interval_minutes,active,notification_mode,COALESCE(webhook_url,''),COALESCE(telegram_chat_id,''),telegram_token,telegram_nonce,last_run_at,next_run_at,COALESCE(last_error,''),last_new_count,created_at,max_publication_age_days`
 
 func scanProfile(scan func(...any) error) (SearchProfile, error) {
 	var p SearchProfile
 	var keywords, stages string
 	var token, nonce []byte
-	err := scan(&p.ID, &p.Name, &keywords, &p.Depth, &stages, &p.PublishDateFrom, &p.PublishDateTo, &p.FullCards, &p.Documents, &p.IntervalMinutes, &p.Active, &p.NotificationMode, &p.WebhookURL, &p.TelegramChatID, &token, &nonce, &p.LastRunAt, &p.NextRunAt, &p.LastError, &p.LastNewCount, &p.CreatedAt)
+	err := scan(&p.ID, &p.Name, &keywords, &p.Depth, &stages, &p.PublishDateFrom, &p.PublishDateTo, &p.FullCards, &p.Documents, &p.IntervalMinutes, &p.Active, &p.NotificationMode, &p.WebhookURL, &p.TelegramChatID, &token, &nonce, &p.LastRunAt, &p.NextRunAt, &p.LastError, &p.LastNewCount, &p.CreatedAt, &p.MaxPublicationAgeDays)
 	if err != nil {
 		return p, err
 	}
@@ -75,9 +76,9 @@ func scanProfile(scan func(...any) error) (SearchProfile, error) {
 func (s *Store) CreateProfile(ctx context.Context, p SearchProfile) (SearchProfile, error) {
 	keywords, _ := json.Marshal(p.Keywords)
 	stages, _ := json.Marshal(p.Stages)
-	q := `INSERT INTO search_profiles(name,keywords,depth,stages,publish_date_from,publish_date_to,full_cards,documents,interval_minutes,active,notification_mode,webhook_url,telegram_token,telegram_nonce,telegram_chat_id,next_run_at)
-VALUES($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),$7,$8,$9,$10,$11,NULLIF($12,''),$13,$14,NULLIF($15,''),now()+make_interval(mins=>$9)) RETURNING ` + profileColumns
-	return scanProfile(s.db.QueryRowContext(ctx, q, p.Name, string(keywords), p.Depth, string(stages), p.PublishDateFrom, p.PublishDateTo, p.FullCards, p.Documents, p.IntervalMinutes, p.Active, p.NotificationMode, p.WebhookURL, p.TelegramToken, p.TelegramNonce, p.TelegramChatID).Scan)
+	q := `INSERT INTO search_profiles(name,keywords,depth,stages,publish_date_from,publish_date_to,full_cards,documents,interval_minutes,active,notification_mode,webhook_url,telegram_token,telegram_nonce,telegram_chat_id,next_run_at,max_publication_age_days)
+VALUES($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),$7,$8,$9,$10,$11,NULLIF($12,''),$13,$14,NULLIF($15,''),now()+make_interval(mins=>$9),COALESCE(NULLIF($16,0),60)) RETURNING ` + profileColumns
+	return scanProfile(s.db.QueryRowContext(ctx, q, p.Name, string(keywords), p.Depth, string(stages), p.PublishDateFrom, p.PublishDateTo, p.FullCards, p.Documents, p.IntervalMinutes, p.Active, p.NotificationMode, p.WebhookURL, p.TelegramToken, p.TelegramNonce, p.TelegramChatID, p.MaxPublicationAgeDays).Scan)
 }
 
 func (s *Store) ListProfiles(ctx context.Context) ([]SearchProfile, error) {
@@ -126,7 +127,7 @@ func (s *Store) ClaimDueProfiles(ctx context.Context, limit int) ([]SearchProfil
 	q := `WITH due AS (SELECT id FROM search_profiles WHERE active AND next_run_at<=now() ORDER BY next_run_at FOR UPDATE SKIP LOCKED LIMIT $1)
 UPDATE search_profiles p SET next_run_at=now()+make_interval(mins=>p.interval_minutes),updated_at=now() FROM due WHERE p.id=due.id RETURNING `
 	// profileColumns must be qualified because the CTE also has an id column.
-	qualified := `p.id,p.name,p.keywords::text,p.depth,p.stages::text,COALESCE(p.publish_date_from,''),COALESCE(p.publish_date_to,''),p.full_cards,p.documents,p.interval_minutes,p.active,p.notification_mode,COALESCE(p.webhook_url,''),COALESCE(p.telegram_chat_id,''),p.telegram_token,p.telegram_nonce,p.last_run_at,p.next_run_at,COALESCE(p.last_error,''),p.last_new_count,p.created_at`
+	qualified := `p.id,p.name,p.keywords::text,p.depth,p.stages::text,COALESCE(p.publish_date_from,''),COALESCE(p.publish_date_to,''),p.full_cards,p.documents,p.interval_minutes,p.active,p.notification_mode,COALESCE(p.webhook_url,''),COALESCE(p.telegram_chat_id,''),p.telegram_token,p.telegram_nonce,p.last_run_at,p.next_run_at,COALESCE(p.last_error,''),p.last_new_count,p.created_at,p.max_publication_age_days`
 	rows, err := s.db.QueryContext(ctx, q+qualified, limit)
 	if err != nil {
 		return nil, err
@@ -292,6 +293,6 @@ func IsNotFound(err error) bool { return errors.Is(err, sql.ErrNoRows) }
 func (s *Store) UpdateProfile(ctx context.Context, p SearchProfile, keepTelegram bool) (SearchProfile, error) {
 	keywords, _ := json.Marshal(p.Keywords)
 	stages, _ := json.Marshal(p.Stages)
-	q := `UPDATE search_profiles SET name=$2,keywords=$3,depth=$4,stages=$5,publish_date_from=NULLIF($6,''),publish_date_to=NULLIF($7,''),full_cards=$8,documents=$9,interval_minutes=$10,notification_mode=$11,webhook_url=NULLIF($12,''),telegram_token=CASE WHEN $16 THEN telegram_token ELSE $13::bytea END,telegram_nonce=CASE WHEN $16 THEN telegram_nonce ELSE $14::bytea END,telegram_chat_id=NULLIF($15,''),updated_at=now() WHERE id=$1 RETURNING ` + profileColumns
-	return scanProfile(s.db.QueryRowContext(ctx, q, p.ID, p.Name, string(keywords), p.Depth, string(stages), p.PublishDateFrom, p.PublishDateTo, p.FullCards, p.Documents, p.IntervalMinutes, p.NotificationMode, p.WebhookURL, p.TelegramToken, p.TelegramNonce, p.TelegramChatID, keepTelegram).Scan)
+	q := `UPDATE search_profiles SET name=$2,keywords=$3,depth=$4,stages=$5,publish_date_from=NULLIF($6,''),publish_date_to=NULLIF($7,''),full_cards=$8,documents=$9,interval_minutes=$10,notification_mode=$11,webhook_url=NULLIF($12,''),telegram_token=CASE WHEN $16 THEN telegram_token ELSE $13::bytea END,telegram_nonce=CASE WHEN $16 THEN telegram_nonce ELSE $14::bytea END,telegram_chat_id=NULLIF($15,''),max_publication_age_days=COALESCE(NULLIF($17,0),60),updated_at=now() WHERE id=$1 RETURNING ` + profileColumns
+	return scanProfile(s.db.QueryRowContext(ctx, q, p.ID, p.Name, string(keywords), p.Depth, string(stages), p.PublishDateFrom, p.PublishDateTo, p.FullCards, p.Documents, p.IntervalMinutes, p.NotificationMode, p.WebhookURL, p.TelegramToken, p.TelegramNonce, p.TelegramChatID, keepTelegram, p.MaxPublicationAgeDays).Scan)
 }

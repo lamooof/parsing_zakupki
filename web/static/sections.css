@@ -29,7 +29,7 @@
 .check span { width: 17px; height: 17px; flex: 0 0 17px; border: 1px solid #c9c7c2; border-radius: 5px; background: white; position: relative; }
 .check input:checked + span { border-color: var(--coral); background: var(--coral); }
 .check input:checked + span::after { content: ''; width: 6px; height: 3px; position: absolute; left: 4px; top: 4px; border-left: 2px solid white; border-bottom: 2px solid white; transform: rotate(-45deg); }
-.date-grid { margin-top: 21px; display: grid; grid-template-columns: 1fr 1fr .65fr; gap: 12px; }
+.date-grid { margin-top: 21px; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .date-grid label, .interval-field, .config-grid label { color: #6d6c68; font-size: 10px; font-weight: 700; }
 .date-grid input { margin-top: 7px; font-size: 12px; }
 .extra-options { margin-top: 17px; display: flex; gap: 24px; }

@@ -21,13 +21,14 @@ import (
 )
 
 type SearchSpec struct {
-	Keywords        []string `json:"keywords"`
-	Depth           int      `json:"depth"`
-	Stages          []string `json:"stages"`
-	PublishDateFrom string   `json:"publish_date_from,omitempty"`
-	PublishDateTo   string   `json:"publish_date_to,omitempty"`
-	FullCards       bool     `json:"full_cards"`
-	Documents       bool     `json:"documents"`
+	MaxPublicationAgeDays int      `json:"max_publication_age_days,omitempty"`
+	Keywords              []string `json:"keywords"`
+	Depth                 int      `json:"depth"`
+	Stages                []string `json:"stages"`
+	PublishDateFrom       string   `json:"publish_date_from,omitempty"`
+	PublishDateTo         string   `json:"publish_date_to,omitempty"`
+	FullCards             bool     `json:"full_cards"`
+	Documents             bool     `json:"documents"`
 }
 
 type MonitorRequest struct {
@@ -56,6 +57,12 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 }
 
 func normalizeSpec(spec SearchSpec) (SearchSpec, error) {
+	if spec.MaxPublicationAgeDays == 0 {
+		spec.MaxPublicationAgeDays = 60
+	}
+	if spec.MaxPublicationAgeDays < 1 || spec.MaxPublicationAgeDays > 365 {
+		return spec, errors.New("возраст публикации должен быть от 1 до 365 дней")
+	}
 	seen := map[string]bool{}
 	keywords := make([]string, 0, len(spec.Keywords))
 	for _, keyword := range spec.Keywords {
@@ -175,7 +182,7 @@ func (s *Server) profileFromRequest(req MonitorRequest, keepTelegram bool) (data
 	if name == "" {
 		name = spec.Keywords[0]
 	}
-	p := database.SearchProfile{Name: name, Keywords: spec.Keywords, Depth: spec.Depth, Stages: spec.Stages, PublishDateFrom: spec.PublishDateFrom, PublishDateTo: spec.PublishDateTo, FullCards: spec.FullCards, Documents: spec.Documents, IntervalMinutes: req.IntervalMinutes, Active: true, NotificationMode: req.NotificationMode, WebhookURL: strings.TrimSpace(req.WebhookURL), TelegramChatID: strings.TrimSpace(req.TelegramChatID)}
+	p := database.SearchProfile{Name: name, Keywords: spec.Keywords, Depth: spec.Depth, Stages: spec.Stages, MaxPublicationAgeDays: spec.MaxPublicationAgeDays, PublishDateFrom: spec.PublishDateFrom, PublishDateTo: spec.PublishDateTo, FullCards: spec.FullCards, Documents: spec.Documents, IntervalMinutes: req.IntervalMinutes, Active: true, NotificationMode: req.NotificationMode, WebhookURL: strings.TrimSpace(req.WebhookURL), TelegramChatID: strings.TrimSpace(req.TelegramChatID)}
 	if req.TelegramToken != "" {
 		token, nonce, err := sealToken(s.cfg.Notifications.SecretKey, req.TelegramToken)
 		if err != nil {
@@ -310,7 +317,7 @@ func (s *Server) runMonitorNow(w http.ResponseWriter, r *http.Request) {
 func pathID(r *http.Request) (int64, error) { return strconv.ParseInt(r.PathValue("id"), 10, 64) }
 
 func profileSpec(p database.SearchProfile) SearchSpec {
-	return SearchSpec{Keywords: p.Keywords, Depth: p.Depth, Stages: p.Stages, PublishDateFrom: p.PublishDateFrom, PublishDateTo: p.PublishDateTo, FullCards: p.FullCards, Documents: p.Documents}
+	return SearchSpec{Keywords: p.Keywords, Depth: p.Depth, Stages: p.Stages, MaxPublicationAgeDays: p.MaxPublicationAgeDays, PublishDateFrom: p.PublishDateFrom, PublishDateTo: p.PublishDateTo, FullCards: p.FullCards, Documents: p.Documents}
 }
 
 func sealToken(key []byte, plaintext string) ([]byte, []byte, error) {

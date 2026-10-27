@@ -1,6 +1,6 @@
 let searchPresets=[];
 function fillSearch(profile){
- $('#keywords').value=profile.keywords.join('\n');$('#depth').value=profile.depth;
+ $('#keywords').value=profile.keywords.join('\n');$('#depth').value=profile.depth;$('#max-publication-age').value=profile.max_publication_age_days||60;
  $$('input[name="stage"]').forEach(input=>input.checked=profile.stages.includes(input.value));
  $('#date-from').value=profile.publish_date_from||'';$('#date-to').value=profile.publish_date_to||'';
  $('#full').checked=profile.full_cards;$('#documents').checked=profile.documents;

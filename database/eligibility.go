@@ -14,10 +14,11 @@ type Eligibility struct {
 
 const eligibilityScopes = `SELECT ` + profileCriteria + ` AS criteria,p.id AS profile_id FROM profile_tenders pt JOIN search_profiles p ON p.id=pt.profile_id WHERE pt.tender_id=tenders.id UNION ALL SELECT r.request,NULL::bigint FROM run_tenders rt JOIN search_runs r ON r.id=rt.run_id WHERE rt.tender_id=tenders.id AND r.profile_id IS NULL AND r.kind='one_shot'`
 
-const profileCriteria = `jsonb_build_object('stages',p.stages,'publish_date_from',p.publish_date_from,'publish_date_to',p.publish_date_to)`
+const profileCriteria = `jsonb_build_object('stages',p.stages,'publish_date_from',p.publish_date_from,'publish_date_to',p.publish_date_to,'max_publication_age_days',p.max_publication_age_days)`
 
 func (s *Store) initEligibility(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `ALTER TABLE tenders ADD COLUMN IF NOT EXISTS source_stage text NOT NULL DEFAULT 'unknown', ADD COLUMN IF NOT EXISTS source_deadline_at timestamptz, ADD COLUMN IF NOT EXISTS source_deadline_date date, ADD COLUMN IF NOT EXISTS source_deadline_precision text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS source_published_date date, ADD COLUMN IF NOT EXISTS source_checked_at timestamptz, ADD COLUMN IF NOT EXISTS source_normalized boolean NOT NULL DEFAULT false;
+ ALTER TABLE search_profiles ADD COLUMN IF NOT EXISTS max_publication_age_days integer NOT NULL DEFAULT 60 CHECK(max_publication_age_days BETWEEN 1 AND 365);
  ALTER TABLE tenders ALTER COLUMN status SET DEFAULT 'unknown';
  CREATE TABLE IF NOT EXISTS run_tenders(run_id bigint NOT NULL REFERENCES search_runs(id) ON DELETE CASCADE,tender_id bigint NOT NULL REFERENCES tenders(id) ON DELETE CASCADE,PRIMARY KEY(run_id,tender_id));
  CREATE INDEX IF NOT EXISTS idx_run_tenders_tender ON run_tenders(tender_id);
@@ -67,7 +68,11 @@ func (s *Store) initEligibility(ctx context.Context) error {
 const eligibilityFunction = `CREATE OR REPLACE FUNCTION tender_eligibility(t tenders, criteria jsonb) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
 DECLARE stages jsonb:=COALESCE(NULLIF(NULLIF(criteria->'stages','[]'::jsonb),'null'::jsonb),'["af"]'::jsonb); state text:='accepted'; reason text:='Соответствует условиям мониторинга';
 BEGIN
- IF t.source_stage<>'unknown' AND NOT stages ? t.source_stage THEN
+ IF t.source_published_date IS NULL THEN
+  state:='excluded';reason:='Дата публикации неизвестна: доступно только в архиве';
+ ELSIF t.source_published_date<(now() AT TIME ZONE 'Europe/Moscow')::date-COALESCE(NULLIF((criteria->>'max_publication_age_days')::integer,0),60) THEN
+  state:='excluded';reason:='Публикация старше '||COALESCE(NULLIF((criteria->>'max_publication_age_days')::integer,0),60)||' дней';
+ ELSIF t.source_stage<>'unknown' AND NOT stages ? t.source_stage THEN
   state:='excluded';reason:='Этап закупки не входит в условия мониторинга';
  ELSIF stages ? 'af' AND (t.source_stage='af' OR (t.source_stage='unknown' AND jsonb_array_length(stages)=1)) AND
   ((t.source_deadline_precision='time' AND t.source_deadline_at<=now()) OR (t.source_deadline_precision='date' AND t.source_deadline_date<(now() AT TIME ZONE 'Europe/Moscow')::date)) THEN
@@ -76,8 +81,6 @@ BEGIN
        (NULLIF(criteria->>'publish_date_to','') IS NOT NULL AND t.source_published_date>(criteria->>'publish_date_to')::date) THEN
   state:='excluded';reason:='Дата публикации вне условий мониторинга';
  ELSIF t.source_stage='unknown' THEN state:='unverified';reason:='Этап закупки не подтверждён';
- ELSIF t.source_published_date IS NULL AND (NULLIF(criteria->>'publish_date_from','') IS NOT NULL OR NULLIF(criteria->>'publish_date_to','') IS NOT NULL) THEN
-  state:='unverified';reason:='Дата публикации не подтверждена';
  ELSIF t.source_stage='af' AND (t.source_deadline_precision='' OR (t.source_deadline_precision='date' AND t.source_deadline_date=(now() AT TIME ZONE 'Europe/Moscow')::date)) THEN
   state:='unverified';reason:='Точный срок подачи заявок не подтверждён';
  END IF;

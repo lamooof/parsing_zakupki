@@ -53,6 +53,7 @@ func New(ctx context.Context, cfg config.Config, store *database.Store, log *slo
 	s := &Server{cfg: cfg, store: store, log: log, mux: http.NewServeMux(), root: ctx, queue: make(chan int64, 128), http: &http.Client{Timeout: 10 * time.Second}, s3: s3}
 	s.setupIntegrations()
 	s.routes()
+	go parser.MaintainProxyPool(ctx, cfg.Parser, log)
 	go s.syncDocuments()
 	go s.runDocumentQueue()
 	go s.runQueue()

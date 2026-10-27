@@ -88,7 +88,7 @@ func Default() Config {
 		},
 		Parser: Parser{
 			MaxPages: 10, StartPage: 1, MaxRetries: 5, PageLoadTimeout: 120 * time.Second,
-			ProxyMaxCandidates: 40, ProxyMaxWorking: 5, ProxyCheckTimeout: 10 * time.Second,
+			ProxyMaxCandidates: 200, ProxyMaxWorking: 25, ProxyCheckTimeout: 10 * time.Second,
 			SelectorWaitTimeout: 60 * time.Second, DelayBetweenPagesMin: 2 * time.Second,
 			DelayBetweenPagesMax: 5 * time.Second, RetryDelay: 5 * time.Second, Headless: true,
 			DatabaseURL: "postgres://zakupki:zakupki@localhost:5432/zakupki?sslmode=disable", HTTPAddr: ":8080", LogLevel: "INFO", LogFile: "parser.log", ParseFullPages: true,

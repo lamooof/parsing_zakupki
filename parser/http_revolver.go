@@ -2,6 +2,7 @@ package parser
 
 import (
 	"context"
+	"math/rand/v2"
 	"time"
 )
 
@@ -15,7 +16,11 @@ type httpRevolver struct {
 }
 
 func newHTTPRevolver(parent context.Context, scraper *Scraper, proxies []string) *httpRevolver {
-	routes := append(append([]string(nil), proxies...), "")
+	routes := append([]string(nil), proxies...)
+	rand.Shuffle(len(routes), func(i, j int) { routes[i], routes[j] = routes[j], routes[i] })
+	// A larger pool must not multiply the duration of a single failed operation.
+	routes = routes[:min(len(routes), max(1, scraper.cfg.Parser.MaxRetries))]
+	routes = append(routes, "")
 	return &httpRevolver{scraper: scraper, parent: parent, routes: routes}
 }
 
@@ -40,6 +45,7 @@ func (r *httpRevolver) start() error {
 }
 
 func (r *httpRevolver) advance() {
+	rejectProxy(r.scraper.cfg.Parser, r.routes[r.index])
 	r.index = (r.index + 1) % len(r.routes)
 	r.close()
 }

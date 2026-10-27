@@ -425,9 +425,16 @@ func (s *Server) executeRun(id int64) {
 		}
 		cfg.Search.PublishDateFrom = formatEISDate(spec.PublishDateFrom)
 		cfg.Search.PublishDateTo = formatEISDate(spec.PublishDateTo)
-		scraper := parser.New(cfg, s.store, s.log)
-		if run.ProfileID == nil && spec.Documents {
+		scraper := parser.New(cfg, s.store, s.log.With("run_id", id, "keyword", keyword))
+		if run.ProfileID == nil {
 			scraper.WithObserver(func(_ database.Tender, tenderID int64) {
+				if e := s.store.LinkRunTender(s.root, id, tenderID); e != nil {
+					observeErr = e
+					return
+				}
+				if !spec.Documents {
+					return
+				}
 				if e := s.store.QueueTenderDocuments(s.root, tenderID); e != nil {
 					s.log.Error("очередь документов", "error", e)
 				}
@@ -441,6 +448,14 @@ func (s *Server) executeRun(id int64) {
 					observeErr = linkErr
 					return
 				}
+				t.ID = tenderID
+				checked := []database.Tender{t}
+				if e := s.store.AttachEligibility(s.root, checked, profileID); e != nil {
+					observeErr = e
+					return
+				}
+				t = checked[0]
+				s.log.Info("проверка результата", "run_id", id, "keyword", keyword, "page", t.PageNumber, "url", t.URL, "purchase_number", t.PurchaseNumber, "eligibility", t.Eligibility.State, "reason", t.Eligibility.Reason)
 				if fresh {
 					newItems = append(newItems, t)
 				}
@@ -459,6 +474,12 @@ func (s *Server) executeRun(id int64) {
 		if s.root.Err() != nil {
 			break
 		}
+	}
+	if checked, e := s.store.RunMatches(s.root, id, newItems); e != nil {
+		observeErr = e
+		newItems = nil
+	} else {
+		newItems = checked
 	}
 	finished := time.Now()
 	aggregate.EndTime = finished.Format("2006-01-02T15:04:05")
@@ -576,6 +597,22 @@ func (s *Server) deliverPending() {
 			_ = s.store.FinishDelivery(s.root, d.ID, profileErr)
 			continue
 		}
+		var payload notificationPayload
+		if e := json.Unmarshal(d.Payload, &payload); e != nil {
+			_ = s.store.FinishDelivery(s.root, d.ID, e)
+			continue
+		}
+		checked, e := s.store.RunMatches(s.root, d.RunID, payload.Items)
+		if e != nil {
+			_ = s.store.FinishDelivery(s.root, d.ID, e)
+			continue
+		}
+		if len(checked) == 0 {
+			_ = s.store.FinishDelivery(s.root, d.ID, nil)
+			continue
+		}
+		payload.Items = checked
+		d.Payload, _ = json.Marshal(payload)
 		var sendErr error
 		switch d.Channel {
 		case "webhook":

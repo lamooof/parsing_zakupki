@@ -17,6 +17,7 @@ import (
 	"github.com/chromedp/chromedp"
 	"zakupki-parser/config"
 	"zakupki-parser/database"
+	"zakupki-parser/source"
 	"zakupki-parser/storage"
 )
 
@@ -179,6 +180,13 @@ func ParseCardHTML(cardHTML string, page int, selectors config.Selectors) (datab
 		procedureID = parsed.Query().Get("regNumber")
 	}
 	t := database.Tender{PurchaseNumber: purchaseNumber, Title: firstText(root, selectors.Title), Customer: firstText(root, selectors.Customer), Price: price, PriceString: priceString, PublishDate: firstText(root, selectors.PublishDate), Status: firstText(root, selectors.Status), URL: u, ProcedureID: procedureID, NMCK: price, PageNumber: page, CreatedAt: time.Now().UTC().Format("2006-01-02T15:04:05")}
+	snapshot := source.ParseHTML(cardHTML)
+	t.PublishDate = snapshot.Published
+	t.Status = snapshot.Status
+	t.EndDate = snapshot.Deadline
+	t.UpdateDate = snapshot.Updated
+	t.Timezone = snapshot.Timezone
+
 	if t.Status == "" {
 		t.Status = "unknown"
 	}
@@ -196,6 +204,7 @@ func (s *Scraper) parsePage(ctx context.Context, page int) ([]database.Tender, e
 	pageCtx, cancel := context.WithTimeout(ctx, s.cfg.Parser.PageLoadTimeout)
 	defer cancel()
 	var cards []string
+	s.log.Info("страница поиска", "page", page, "url", BuildPageURL(page, s.cfg))
 	err := chromedp.Run(pageCtx, chromedp.Navigate(BuildPageURL(page, s.cfg)), chromedp.WaitReady("body", chromedp.ByQuery), chromedp.Sleep(2*time.Second), chromedp.Evaluate(cardHTMLScript(s.cfg.Selectors.RegistryEntry), &cards))
 	if err != nil {
 		return nil, err
@@ -417,6 +426,11 @@ func (s *Scraper) Run(ctx context.Context) (stats Stats) {
 				}
 			}
 			if exists {
+				if err := s.store.ObserveSource(ctx, *t); err != nil {
+					s.log.Error("обновление данных ЕИС", "error", err)
+					stats.Failed++
+					continue
+				}
 				promoted, promoteErr := s.store.PromoteCanonicalURL(ctx, t.PurchaseNumber, t.URL)
 				if promoteErr != nil {
 					s.log.Error("ошибка обновления ссылки", "purchase_number", t.PurchaseNumber, "error", promoteErr)
@@ -433,6 +447,7 @@ func (s *Scraper) Run(ctx context.Context) (stats Stats) {
 				stats.Duplicates++
 				if s.observe != nil {
 					if stored, lookupErr := s.store.ByPurchaseNumber(ctx, t.PurchaseNumber); lookupErr == nil {
+						stored.PageNumber = t.PageNumber
 						s.observe(stored, stored.ID)
 					}
 				}

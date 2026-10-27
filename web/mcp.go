@@ -95,6 +95,7 @@ type idArgs struct {
 	ID int64 `json:"id" jsonschema:"ID записи"`
 }
 type listTenderArgs struct {
+	View      string `json:"view,omitempty" jsonschema:"matches (default): monitoring matches and unverified; all: every saved result including excluded and legacy"`
 	Sort      string `json:"sort,omitempty"`
 	ProfileID int64  `json:"profile_id,omitempty"`
 	Query     string `json:"query,omitempty"`
@@ -141,7 +142,7 @@ func (s *Server) newMCP(admin bool) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "Тендерный радар", Version: "1.0.0"}, nil)
 	apiTool(s, server, "current_user", "Текущий пользователь и адрес MCP", "GET", fixed[noArgs]("/api/me"), nil)
 	apiTool(s, server, "list_tenders", "Закупки с поиском и пагинацией. Используйте limit и offset.", "GET", func(a listTenderArgs) string {
-		return "/api/tenders?" + url.Values{"q": {a.Query}, "sort": {a.Sort}, "profile_id": {strconv.FormatInt(a.ProfileID, 10)}, "limit": {strconv.Itoa(a.Limit)}, "offset": {strconv.Itoa(a.Offset)}}.Encode()
+		return "/api/tenders?" + url.Values{"view": {a.View}, "q": {a.Query}, "sort": {a.Sort}, "profile_id": {strconv.FormatInt(a.ProfileID, 10)}, "limit": {strconv.Itoa(a.Limit)}, "offset": {strconv.Itoa(a.Offset)}}.Encode()
 	}, nil)
 	apiTool(s, server, "get_tender", "Карточка закупки и метаданные документов", "GET", func(a idArgs) string { return fmt.Sprintf("/api/tenders/%d", a.ID) }, nil)
 	apiTool(s, server, "summary", "Сводка по закупкам", "GET", fixed[noArgs]("/api/summary"), nil)

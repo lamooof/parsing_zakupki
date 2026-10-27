@@ -237,7 +237,11 @@ func (s *Store) FinishRun(ctx context.Context, id int64, stats any, runErr error
 }
 
 func (s *Store) LinkProfileTender(ctx context.Context, profileID, tenderID, runID int64) (bool, error) {
-	result, err := s.db.ExecContext(ctx, `INSERT INTO profile_tenders(profile_id,tender_id,first_seen_run_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, profileID, tenderID, runID)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO profile_tenders(profile_id,tender_id,first_seen_run_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, profileID, tenderID, runID)
+	if err != nil {
+		return false, err
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE profile_tenders pt SET match_seen=true FROM tenders t,search_runs r WHERE pt.profile_id=$1 AND pt.tender_id=$2 AND t.id=pt.tender_id AND r.id=$3 AND NOT pt.match_seen AND tender_eligibility(t,r.request)->>'state'<>'excluded'`, profileID, tenderID, runID)
 	if err != nil {
 		return false, err
 	}

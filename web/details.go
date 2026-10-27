@@ -17,6 +17,10 @@ func (s *Server) tenderDetails(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := []database.Tender{t}
+	if err = s.store.AttachEligibility(r.Context(), items, 0); err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
 	if err = s.store.AttachDocumentJobs(r.Context(), items); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "Не удалось прочитать состояние документов"})
 		return

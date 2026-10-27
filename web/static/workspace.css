@@ -42,3 +42,8 @@
 .prepare-documents { padding:6px 9px; border:1px solid var(--line); border-radius:7px; background:white; font-size:11px; }
 .result-filters { flex-wrap:wrap; justify-content:flex-end; }
 .result-filters .monitor-filter { min-width:180px; }
+
+.meta .eligibility-unverified{color:#8a5b0a;background:#fff4d8}
+.meta .eligibility-excluded{color:#a63724;background:#ffe9e4}
+.meta .eligibility-accepted{color:#237348;background:#e8f7ed}
+.result-filters{flex-wrap:wrap}

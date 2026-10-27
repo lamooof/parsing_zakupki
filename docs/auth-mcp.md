@@ -193,3 +193,7 @@ Chromium, сертификатов или системных пакетов ис
 `POST /api/tenders/{id}/documents/refresh` обновляет одну закупку.
 Сортировка `/api/tenders`: `sort=relevance` (по умолчанию) или `sort=date`.
 Поле `relevance` содержит объяснимую предварительную оценку, не процент точности.
+
+Режимы выдачи закупок: `view=matches` по умолчанию и `view=all` для полного
+архива. MCP `list_tenders` принимает тот же параметр; ответы содержат
+`eligibility`. Правила отбора и обновления: [search-eligibility.md](search-eligibility.md).

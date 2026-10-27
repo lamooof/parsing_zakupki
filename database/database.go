@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 	"zakupki-parser/relevance"
+	"zakupki-parser/source"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -34,6 +35,7 @@ type Document struct {
 	ObjectKey    string `json:"object_key,omitempty"`
 }
 type Tender struct {
+	Eligibility       Eligibility      `json:"eligibility"`
 	Relevance         relevance.Result `json:"relevance"`
 	DocumentJob       *DocumentJob     `json:"document_job,omitempty"`
 	ID                int64            `json:"id,omitempty"`
@@ -66,6 +68,7 @@ type Tender struct {
 	CreatedAt         string           `json:"created_at,omitempty"`
 }
 type Filters struct {
+	View                    string
 	Sort                    string
 	ProfileID               int64
 	Limit, Offset           int
@@ -94,7 +97,7 @@ func (s *Store) Close() error                   { return s.db.Close() }
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 func (s *Store) Init(ctx context.Context) error {
 	const schema = `CREATE TABLE IF NOT EXISTS tenders (
-id BIGSERIAL PRIMARY KEY, purchase_number TEXT NOT NULL UNIQUE, title TEXT NOT NULL, customer TEXT NOT NULL DEFAULT '', price DOUBLE PRECISION NOT NULL DEFAULT 0, price_str TEXT, publish_date TEXT, end_date TEXT, update_date TEXT, status TEXT DEFAULT 'active', url TEXT NOT NULL,
+id BIGSERIAL PRIMARY KEY, purchase_number TEXT NOT NULL UNIQUE, title TEXT NOT NULL, customer TEXT NOT NULL DEFAULT '', price DOUBLE PRECISION NOT NULL DEFAULT 0, price_str TEXT, publish_date TEXT, end_date TEXT, update_date TEXT, status TEXT DEFAULT 'unknown', url TEXT NOT NULL,
 procedure_id TEXT, procedure_type TEXT, law TEXT, timezone TEXT, object_description TEXT, region TEXT, nmck DOUBLE PRECISION, nmck_str TEXT, customer_inn TEXT, customer_kpp TEXT, contact_info TEXT, documents JSONB, etp_list JSONB, revision_history JSONB, raw_data TEXT, page_number INTEGER, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_tenders_customer ON tenders(customer); CREATE INDEX IF NOT EXISTS idx_tenders_status ON tenders(status); CREATE INDEX IF NOT EXISTS idx_tenders_created_at ON tenders(created_at); CREATE INDEX IF NOT EXISTS idx_tenders_law ON tenders(law); CREATE INDEX IF NOT EXISTS idx_tenders_title_search ON tenders USING gin (to_tsvector('russian', title));
 UPDATE tenders SET url = replace(url, '/printForm/listModal.html', '/printForm/view.html') WHERE url LIKE '%/printForm/listModal.html?regNumber=%';`
@@ -146,6 +149,9 @@ CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id,created_at DESC
 		return err
 	}
 	if err := s.initDocumentJobs(ctx); err != nil {
+		return err
+	}
+	if err := s.initEligibility(ctx); err != nil {
 		return err
 	}
 	return s.repairRunHealth(ctx)
@@ -206,7 +212,7 @@ func normalize(t *Tender) error {
 	t.Customer = strings.TrimSpace(t.Customer)
 	t.URL = strings.TrimSpace(t.URL)
 	if t.Status == "" {
-		t.Status = "active"
+		t.Status = "unknown"
 	}
 	if t.CreatedAt == "" {
 		t.CreatedAt = time.Now().UTC().Format(time.RFC3339)
@@ -221,10 +227,11 @@ func jsonText(v any) any {
 	return string(b)
 }
 
-const insertSQL = `INSERT INTO tenders (purchase_number,title,customer,price,price_str,publish_date,end_date,update_date,status,url,procedure_id,procedure_type,law,timezone,object_description,region,nmck,nmck_str,customer_inn,customer_kpp,contact_info,documents,etp_list,revision_history,raw_data,page_number,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27) ON CONFLICT (purchase_number) DO NOTHING RETURNING id`
+const insertSQL = `INSERT INTO tenders (purchase_number,title,customer,price,price_str,publish_date,end_date,update_date,status,url,procedure_id,procedure_type,law,timezone,object_description,region,nmck,nmck_str,customer_inn,customer_kpp,contact_info,documents,etp_list,revision_history,raw_data,page_number,created_at,source_stage,source_deadline_at,source_deadline_date,source_deadline_precision,source_published_date,source_checked_at,source_normalized) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,now(),true) ON CONFLICT (purchase_number) DO NOTHING RETURNING id`
 
 func insertArgs(t Tender) []any {
-	return []any{t.PurchaseNumber, t.Title, t.Customer, t.Price, t.PriceString, t.PublishDate, t.EndDate, t.UpdateDate, t.Status, t.URL, t.ProcedureID, t.ProcedureType, t.Law, t.Timezone, t.ObjectDescription, t.Region, t.NMCK, t.NMCKString, t.CustomerINN, t.CustomerKPP, t.ContactInfo, jsonText(t.Documents), jsonText(t.ETPList), jsonText(t.RevisionHistory), t.RawData, t.PageNumber, t.CreatedAt}
+	d := source.ParseDeadline(t.EndDate, t.Timezone)
+	return []any{t.PurchaseNumber, t.Title, t.Customer, t.Price, t.PriceString, t.PublishDate, t.EndDate, t.UpdateDate, t.Status, t.URL, t.ProcedureID, t.ProcedureType, t.Law, t.Timezone, t.ObjectDescription, t.Region, t.NMCK, t.NMCKString, t.CustomerINN, t.CustomerKPP, t.ContactInfo, jsonText(t.Documents), jsonText(t.ETPList), jsonText(t.RevisionHistory), t.RawData, t.PageNumber, t.CreatedAt, source.Stage(t.Status), d.At, d.Date, d.Precision, source.Date(t.PublishDate)}
 }
 func (s *Store) Insert(ctx context.Context, t Tender) (int64, error) {
 	if e := normalize(&t); e != nil {
@@ -386,33 +393,14 @@ func (s *Store) List(ctx context.Context, f Filters) ([]Tender, error) {
 	if f.Limit <= 0 || f.Limit > 200 {
 		f.Limit = 50
 	}
-	q := "SELECT " + columns + " FROM tenders WHERE true"
-	a := []any{}
+	where, a := tenderWhere(f)
+	q := "SELECT " + columns + " FROM tenders" + where
 	add := func(v any) string { a = append(a, v); return fmt.Sprintf("$%d", len(a)) }
-	if f.ProfileID > 0 {
-		q += " AND EXISTS (SELECT 1 FROM profile_tenders pt WHERE pt.tender_id=tenders.id AND pt.profile_id=" + add(f.ProfileID) + ")"
-	}
-	if f.Status != "" {
-		q += " AND status=" + add(f.Status)
-	}
-	if f.Customer != "" {
-		q += " AND customer ILIKE " + add("%"+f.Customer+"%")
-	}
-	if f.Query != "" {
-		p := add("%" + f.Query + "%")
-		q += " AND (title ILIKE " + p + " OR purchase_number ILIKE " + p + ")"
-	}
-	if f.MinPrice != nil {
-		q += " AND price >= " + add(*f.MinPrice)
-	}
-	if f.MaxPrice != nil {
-		q += " AND price <= " + add(*f.MaxPrice)
-	}
 	q += " ORDER BY "
 	if f.Sort != "date" {
 		q += relevance.SQL("title", "object_description", "publish_date", "end_date") + " DESC, "
 	}
-	q += "CASE WHEN publish_date ~ '^\\d{2}\\.\\d{2}\\.\\d{4}$' THEN to_date(publish_date,'DD.MM.YYYY') END DESC NULLS LAST, id DESC LIMIT " + add(f.Limit) + " OFFSET " + add(f.Offset)
+	q += "source_published_date DESC NULLS LAST, id DESC LIMIT " + add(f.Limit) + " OFFSET " + add(f.Offset)
 	rows, e := s.db.QueryContext(ctx, q, a...)
 	if e != nil {
 		return nil, e
@@ -430,28 +418,8 @@ func (s *Store) List(ctx context.Context, f Filters) ([]Tender, error) {
 }
 
 func (s *Store) CountFiltered(ctx context.Context, f Filters) (int, error) {
-	q := "SELECT COUNT(*) FROM tenders WHERE true"
-	a := []any{}
-	add := func(v any) string { a = append(a, v); return fmt.Sprintf("$%d", len(a)) }
-	if f.ProfileID > 0 {
-		q += " AND EXISTS (SELECT 1 FROM profile_tenders pt WHERE pt.tender_id=tenders.id AND pt.profile_id=" + add(f.ProfileID) + ")"
-	}
-	if f.Status != "" {
-		q += " AND status=" + add(f.Status)
-	}
-	if f.Customer != "" {
-		q += " AND customer ILIKE " + add("%"+f.Customer+"%")
-	}
-	if f.Query != "" {
-		p := add("%" + f.Query + "%")
-		q += " AND (title ILIKE " + p + " OR purchase_number ILIKE " + p + ")"
-	}
-	if f.MinPrice != nil {
-		q += " AND price >= " + add(*f.MinPrice)
-	}
-	if f.MaxPrice != nil {
-		q += " AND price <= " + add(*f.MaxPrice)
-	}
+	where, a := tenderWhere(f)
+	q := "SELECT COUNT(*) FROM tenders" + where
 	var total int
 	err := s.db.QueryRowContext(ctx, q, a...).Scan(&total)
 	return total, err

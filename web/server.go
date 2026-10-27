@@ -125,7 +125,7 @@ func (s *Server) tenders(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 	profileID, _ := strconv.ParseInt(r.URL.Query().Get("profile_id"), 10, 64)
-	filters := database.Filters{Limit: limit, Offset: offset, Query: r.URL.Query().Get("q"), ProfileID: profileID, Sort: r.URL.Query().Get("sort")}
+	filters := database.Filters{View: r.URL.Query().Get("view"), Limit: limit, Offset: offset, Query: r.URL.Query().Get("q"), ProfileID: profileID, Sort: r.URL.Query().Get("sort")}
 	items, e := s.store.List(r.Context(), filters)
 	if e != nil {
 		writeJSON(w, 500, map[string]string{"error": e.Error()})
@@ -134,6 +134,10 @@ func (s *Server) tenders(w http.ResponseWriter, r *http.Request) {
 	total, e := s.store.CountFiltered(r.Context(), filters)
 	if e != nil {
 		writeJSON(w, 500, map[string]string{"error": e.Error()})
+		return
+	}
+	if err := s.store.AttachEligibility(r.Context(), items, profileID); err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
 	if err := s.store.AttachDocumentJobs(r.Context(), items); err != nil {
@@ -149,7 +153,8 @@ func (s *Server) tenders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"items": items, "count": len(items), "total": total})
 }
 func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
-	v, e := s.store.Summary(r.Context())
+	profileID, _ := strconv.ParseInt(r.URL.Query().Get("profile_id"), 10, 64)
+	v, e := s.store.SummaryFiltered(r.Context(), database.Filters{View: r.URL.Query().Get("view"), ProfileID: profileID, Query: r.URL.Query().Get("q")})
 	if e != nil {
 		writeJSON(w, 500, map[string]string{"error": e.Error()})
 		return

@@ -375,13 +375,7 @@ func (s *Scraper) Run(ctx context.Context) (stats Stats) {
 					stats.Failed++
 					continue
 				}
-				if s.cfg.Parser.DownloadDocuments {
-					if updateErr := s.store.UpdateDocuments(ctx, t.PurchaseNumber, t.Documents); updateErr != nil {
-						s.log.Error("ошибка сохранения документов", "purchase_number", t.PurchaseNumber, "error", updateErr)
-						stats.Failed++
-						continue
-					}
-				}
+
 				stats.Duplicates++
 				if s.observe != nil {
 					if stored, lookupErr := s.store.ByPurchaseNumber(ctx, t.PurchaseNumber); lookupErr == nil {

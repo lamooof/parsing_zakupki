@@ -3,6 +3,7 @@ package parser
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -305,12 +306,37 @@ func (s *Scraper) downloadDocument(ctx context.Context, purchaseNumber string, l
 }
 
 func (s *Scraper) downloadTenderDocuments(ctx context.Context, tender database.Tender, existing []database.Document) (documentResult, error) {
-	links, discoveryErr := s.discoverDocumentLinks(ctx, tender)
-	result, downloadErr := s.downloadDiscoveredDocuments(ctx, tender.PurchaseNumber, links, existing)
-	if discoveryErr != nil && len(links) == 0 {
-		result.Failed++
+	var result documentResult
+	run := func(ctx context.Context) error {
+		saved := false
+		if s.store != nil {
+			current, err := s.store.ByPurchaseNumber(ctx, tender.PurchaseNumber)
+			if err == nil {
+				existing = current.Documents
+				saved = true
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		links, discoveryErr := s.discoverDocumentLinks(ctx, tender)
+		var downloadErr error
+		result, downloadErr = s.downloadDiscoveredDocuments(ctx, tender.PurchaseNumber, links, existing)
+		if discoveryErr != nil && len(links) == 0 {
+			result.Failed++
+		}
+		var saveErr error
+		if saved {
+			saveErr = s.store.UpdateDocuments(ctx, tender.PurchaseNumber, result.Documents)
+		}
+		return errors.Join(discoveryErr, downloadErr, saveErr)
 	}
-	return result, errors.Join(discoveryErr, downloadErr)
+	var err error
+	if s.store == nil {
+		err = run(ctx)
+	} else {
+		err = s.store.WithDocumentLock(ctx, tender.PurchaseNumber, run)
+	}
+	return result, err
 }
 
 func (s *Scraper) maybeDownloadTenderDocuments(ctx context.Context, tender database.Tender, existing []database.Document) (documentResult, error) {
@@ -333,6 +359,10 @@ func (s *Scraper) downloadDiscoveredDocuments(ctx context.Context, purchaseNumbe
 	for _, link := range links {
 		key := documentURLKey(link.URL)
 		if i, ok := index[key]; ok {
+			if result.Documents[i].Status == "deleted" || result.Documents[i].Status == "delete_failed" {
+				result.Skipped++
+				continue
+			}
 			if size, valid := existingDownload(result.Documents[i]); valid {
 				result.Documents[i].Size = size
 				if result.Documents[i].ObjectKey == "" && s.s3 != nil && s.s3.Enabled() {

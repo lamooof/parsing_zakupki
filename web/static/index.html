@@ -153,10 +153,18 @@
         <button id="create-invitation">Создать приглашение</button><div id="new-invitation" class="new-key hidden"></div><div id="invitation-list"></div>
       </article>
       <article class="settings-card danger-card" id="admin-documents" hidden>
-        <h3>Документы</h3><p>Локальные файлы и их копии в приватном S3 удаляются одновременно.</p>
-        <label>Удалить файлы старше<input id="purge-days" type="number" min="1" value="90"><span>дней</span></label>
+        <h3>Документы</h3><p>Очистка удаляет локальные и S3-копии. Возраст считается от скачивания. Закупки и сведения о файлах сохраняются.</p>
+        <label>Удалить файлы старше<input id="purge-days" type="number" min="1" max="2147483647" step="1" value="90" required><span>дней</span></label>
         <button id="purge-documents" class="danger-button">Удалить старые документы</button>
-        <small id="purge-result"></small>
+        <small id="purge-result" role="status"></small>
+        <form id="retention-form">
+          <h4>Автоматическая очистка</h4>
+          <label class="retention-toggle"><input id="retention-enabled" type="checkbox" role="switch">Автоматически удалять старые документы</label>
+          <label>Хранить файлы<input id="retention-days" type="number" min="1" max="2147483647" step="1" value="90" required><span>дней</span></label>
+          <p>Проверка раз в сутки. После включения первая очистка начнётся в течение минуты. Удалённые файлы можно вернуть кнопкой обновления документов закупки.</p>
+          <button id="save-retention" type="submit" disabled>Сохранить настройку</button>
+          <small id="retention-result" role="status"></small>
+        </form>
       </article>
     </div>
   </section>
@@ -191,5 +199,6 @@
 <script src="/app.js"></script>
 <script src="/monitor-editor.js"></script>
 <script src="/account.js"></script>
+<script src="/document-retention.js"></script>
 </body>
 </html>

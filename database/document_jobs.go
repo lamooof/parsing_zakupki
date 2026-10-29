@@ -39,10 +39,30 @@ func (s *Store) QueueMonitoredDocuments(ctx context.Context) error {
 	return err
 }
 func (s *Store) QueueTenderDocuments(ctx context.Context, id int64) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO tender_document_jobs(tender_id) VALUES($1)
+	t, err := s.ByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.WithDocumentLock(ctx, t.PurchaseNumber, func(ctx context.Context) error {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		_, err = tx.ExecContext(ctx, `INSERT INTO tender_document_jobs(tender_id) VALUES($1)
  ON CONFLICT(tender_id) DO UPDATE SET status='queued',attempts=0,error='',next_attempt_at=now()
  WHERE tender_document_jobs.status NOT IN ('queued','running')`, id)
-	return err
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE tenders SET documents=(SELECT jsonb_agg(
+   CASE WHEN d->>'status' IN ('deleted','delete_failed') THEN d || '{"status":"pending","error":""}'::jsonb ELSE d END ORDER BY n)
+   FROM jsonb_array_elements(documents) WITH ORDINALITY AS files(d,n)) WHERE id=$1 AND documents IS NOT NULL AND documents<>'[]'::jsonb`, id)
+		if err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
 }
 func (s *Store) ClaimDocumentJob(ctx context.Context) (int64, error) {
 	var id int64

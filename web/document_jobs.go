@@ -53,10 +53,24 @@ func (s *Server) runDocumentQueue() {
 func (s *Server) fetchDocumentJob(id int64) {
 	t, err := s.store.ByID(s.root, id)
 	if err != nil {
+		s.log.Error("чтение задания документов", "error", err)
+		return
+	}
+	if err = s.store.WithDocumentLock(s.root, t.PurchaseNumber, func(ctx context.Context) error {
+		s.fetchLockedDocumentJob(ctx, id)
+		return nil
+	}); err != nil {
+		s.log.Error("блокировка документов", "error", err)
+	}
+}
+
+func (s *Server) fetchLockedDocumentJob(root context.Context, id int64) {
+	t, err := s.store.ByID(root, id)
+	if err != nil {
 		_ = s.store.FinishDocumentJob(s.root, id, "failed", 0, 0, 1, "Не удалось прочитать закупку")
 		return
 	}
-	ctx, cancel := context.WithTimeout(s.root, 8*time.Minute)
+	ctx, cancel := context.WithTimeout(root, 8*time.Minute)
 	defer cancel()
 	cfg := s.cfg
 	cfg.Parser.PageLoadTimeout = 40 * time.Second
@@ -66,7 +80,7 @@ func (s *Server) fetchDocumentJob(id int64) {
 	for _, d := range docs {
 		if d.Status == "downloaded" {
 			downloaded++
-		} else {
+		} else if d.Status != "deleted" && d.Status != "delete_failed" {
 			failed++
 		}
 	}
@@ -80,10 +94,7 @@ func (s *Server) fetchDocumentJob(id int64) {
 	} else if len(docs) == 0 {
 		status = "empty"
 	}
-	if err = s.store.UpdateDocuments(s.root, t.PurchaseNumber, docs); err != nil {
-		status = "failed"
-		message = "Не удалось сохранить документы: " + err.Error()
-	}
+
 	if err = s.store.FinishDocumentJob(s.root, id, status, len(docs), downloaded, failed, message); err != nil {
 		s.log.Error("сохранение задания документов", "error", err)
 	}

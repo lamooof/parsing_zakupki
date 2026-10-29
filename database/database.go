@@ -81,7 +81,10 @@ type Summary struct {
 	LastPublishDate string  `json:"last_publish_date"`
 	Today           int     `json:"today"`
 }
-type Store struct{ db *sql.DB }
+type Store struct {
+	db            *sql.DB
+	documentLocks *sql.DB
+}
 
 func Open(databaseURL string) (*Store, error) {
 	db, e := sql.Open("pgx", databaseURL)
@@ -91,9 +94,17 @@ func Open(databaseURL string) (*Store, error) {
 	db.SetMaxOpenConns(12)
 	db.SetMaxIdleConns(4)
 	db.SetConnMaxLifetime(30 * time.Minute)
-	return &Store{db: db}, nil
+	locks, e := sql.Open("pgx", databaseURL)
+	if e != nil {
+		db.Close()
+		return nil, e
+	}
+	locks.SetMaxOpenConns(12)
+	locks.SetMaxIdleConns(2)
+	locks.SetConnMaxLifetime(30 * time.Minute)
+	return &Store{db: db, documentLocks: locks}, nil
 }
-func (s *Store) Close() error                   { return s.db.Close() }
+func (s *Store) Close() error                   { return errors.Join(s.documentLocks.Close(), s.db.Close()) }
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 func (s *Store) Init(ctx context.Context) error {
 	const schema = `CREATE TABLE IF NOT EXISTS tenders (
@@ -146,6 +157,9 @@ CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id,created_at DESC
 		return fmt.Errorf("initialize API keys postgres: %w", e)
 	}
 	if err := s.initIdentity(ctx); err != nil {
+		return err
+	}
+	if err := s.initDocumentRetention(ctx); err != nil {
 		return err
 	}
 	if err := s.initDocumentJobs(ctx); err != nil {

@@ -1,15 +1,13 @@
 package web
 
 import (
-	"encoding/json"
-	"fmt"
+	"context"
 	"io"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 	"zakupki-parser/parser"
 )
@@ -81,85 +79,36 @@ func (s *Server) syncDocuments() {
 		s.log.Error("не удалось получить документы для S3", "error", err)
 		return
 	}
-	for _, tender := range items {
-		changed := false
-		for i := range tender.Documents {
-			doc := &tender.Documents[i]
-			if doc.Status != "downloaded" || doc.ObjectKey != "" || doc.Path == "" {
-				continue
+	for _, item := range items {
+		err := s.store.WithDocumentLock(ctx, item.PurchaseNumber, func(ctx context.Context) error {
+			tender, err := s.store.ByID(ctx, item.ID)
+			if err != nil {
+				return err
 			}
-			if _, err = os.Stat(doc.Path); err != nil {
-				continue
-			}
-			key := filepath.ToSlash(filepath.Join(tender.PurchaseNumber, filepath.Base(doc.Path)))
-			if err = s.s3.Upload(ctx, doc.Path, key, doc.ContentType); err != nil {
-				s.log.Warn("ошибка синхронизации S3", "path", doc.Path, "error", err)
-				continue
-			}
-			doc.ObjectKey = key
-			changed = true
-		}
-		if changed {
-			_ = s.store.UpdateDocuments(ctx, tender.PurchaseNumber, tender.Documents)
-		}
-	}
-}
-
-func (s *Server) purgeDocuments(w http.ResponseWriter, r *http.Request) {
-	if !s.admin(w, r) {
-		return
-	}
-	var req struct {
-		OlderThanDays int `json:"older_than_days"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	if req.OlderThanDays < 1 {
-		req.OlderThanDays = 90
-	}
-	cutoff := time.Now().UTC().AddDate(0, 0, -req.OlderThanDays)
-	items, err := s.store.TendersWithDocuments(r.Context())
-	if err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
-		return
-	}
-	deleted, failed := 0, 0
-	for _, tender := range items {
-		changed := false
-		for i := range tender.Documents {
-			doc := &tender.Documents[i]
-			at, parseErr := time.Parse(time.RFC3339, doc.DownloadedAt)
-			if doc.Status != "downloaded" || parseErr != nil || !at.Before(cutoff) {
-				continue
-			}
-			var errors []string
-			if doc.Path != "" {
-				if err = os.Remove(doc.Path); err != nil && !os.IsNotExist(err) {
-					errors = append(errors, "local: "+err.Error())
+			changed := false
+			for i := range tender.Documents {
+				doc := &tender.Documents[i]
+				if doc.Status != "downloaded" || doc.ObjectKey != "" || doc.Path == "" {
+					continue
 				}
-			}
-			if doc.ObjectKey != "" && s.s3 != nil {
-				if err = s.s3.Remove(r.Context(), doc.ObjectKey); err != nil {
-					errors = append(errors, "S3: "+err.Error())
+				if _, err = os.Stat(doc.Path); err != nil {
+					continue
 				}
-			}
-			if len(errors) > 0 {
-				doc.Error = strings.Join(errors, "; ")
-				failed++
+				key := filepath.ToSlash(filepath.Join(tender.PurchaseNumber, filepath.Base(doc.Path)))
+				if err = s.s3.Upload(ctx, doc.Path, key, doc.ContentType); err != nil {
+					s.log.Warn("ошибка синхронизации S3", "path", doc.Path, "error", err)
+					continue
+				}
+				doc.ObjectKey = key
 				changed = true
-				continue
 			}
-			doc.Status = "deleted"
-			doc.Path = ""
-			doc.ObjectKey = ""
-			doc.Error = ""
-			deleted++
-			changed = true
-		}
-		if changed {
-			if err = s.store.UpdateDocuments(r.Context(), tender.PurchaseNumber, tender.Documents); err != nil {
-				failed++
+			if changed {
+				return s.store.UpdateDocuments(ctx, tender.PurchaseNumber, tender.Documents)
 			}
+			return nil
+		})
+		if err != nil {
+			s.log.Warn("ошибка синхронизации S3", "tender_id", item.ID, "error", err)
 		}
 	}
-	writeJSON(w, 200, map[string]any{"deleted": deleted, "failed": failed, "older_than_days": req.OlderThanDays, "message": fmt.Sprintf("Удалено документов: %d", deleted)})
 }

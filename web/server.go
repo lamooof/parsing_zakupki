@@ -55,6 +55,7 @@ func New(ctx context.Context, cfg config.Config, store *database.Store, log *slo
 	s.routes()
 	go parser.MaintainProxyPool(ctx, cfg.Parser, log)
 	go s.syncDocuments()
+	go s.scheduleDocumentRetention()
 	go s.runDocumentQueue()
 	go s.runQueue()
 	go s.scheduleMonitors()
@@ -106,6 +107,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/keys/{id}", s.revokeAPIKey)
 	s.mux.HandleFunc("GET /api/tenders/{id}/documents/{index}", s.downloadDocument)
 	s.mux.HandleFunc("POST /api/documents/purge", s.purgeDocuments)
+	s.mux.HandleFunc("GET /api/documents/retention", s.documentRetention)
+	s.mux.HandleFunc("PUT /api/documents/retention", s.documentRetention)
 	s.mux.HandleFunc("POST /api/documents/prepare", s.prepareAllDocuments)
 	s.mux.HandleFunc("POST /api/tenders/{id}/documents/refresh", s.prepareTenderDocuments)
 }

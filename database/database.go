@@ -111,7 +111,8 @@ func (s *Store) Init(ctx context.Context) error {
 id BIGSERIAL PRIMARY KEY, purchase_number TEXT NOT NULL UNIQUE, title TEXT NOT NULL, customer TEXT NOT NULL DEFAULT '', price DOUBLE PRECISION NOT NULL DEFAULT 0, price_str TEXT, publish_date TEXT, end_date TEXT, update_date TEXT, status TEXT DEFAULT 'unknown', url TEXT NOT NULL,
 procedure_id TEXT, procedure_type TEXT, law TEXT, timezone TEXT, object_description TEXT, region TEXT, nmck DOUBLE PRECISION, nmck_str TEXT, customer_inn TEXT, customer_kpp TEXT, contact_info TEXT, documents JSONB, etp_list JSONB, revision_history JSONB, raw_data TEXT, page_number INTEGER, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_tenders_customer ON tenders(customer); CREATE INDEX IF NOT EXISTS idx_tenders_status ON tenders(status); CREATE INDEX IF NOT EXISTS idx_tenders_created_at ON tenders(created_at); CREATE INDEX IF NOT EXISTS idx_tenders_law ON tenders(law); CREATE INDEX IF NOT EXISTS idx_tenders_title_search ON tenders USING gin (to_tsvector('russian', title));
-UPDATE tenders SET url = replace(url, '/printForm/listModal.html', '/printForm/view.html') WHERE url LIKE '%/printForm/listModal.html?regNumber=%';`
+UPDATE tenders SET url = replace(url, '/printForm/listModal.html', '/printForm/view.html') WHERE url LIKE '%/printForm/listModal.html?regNumber=%';
+UPDATE tenders SET documents = NULL WHERE jsonb_typeof(documents) <> 'array';`
 	const monitoringSchema = `CREATE TABLE IF NOT EXISTS search_profiles (
 id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, keywords JSONB NOT NULL, depth INTEGER NOT NULL CHECK (depth > 0), stages JSONB NOT NULL,
 publish_date_from TEXT, publish_date_to TEXT, full_cards BOOLEAN NOT NULL DEFAULT false, documents BOOLEAN NOT NULL DEFAULT false,
@@ -299,6 +300,9 @@ func (s *Store) Exists(ctx context.Context, n string) (bool, error) {
 // metadata does not require a schema migration.
 func (s *Store) UpdateDocuments(ctx context.Context, purchaseNumber string, documents []Document) error {
 	purchaseNumber = strings.Join(strings.Fields(strings.TrimPrefix(strings.TrimSpace(purchaseNumber), "№")), "")
+	if documents == nil {
+		documents = []Document{} // JSON null breaks jsonb_array_elements in queries
+	}
 	b, err := json.Marshal(documents)
 	if err != nil {
 		return fmt.Errorf("encode documents: %w", err)
@@ -449,6 +453,26 @@ func (s *Store) TendersWithDocuments(ctx context.Context) ([]Tender, error) {
 	for rows.Next() {
 		t, err := scanTender(rows.Scan)
 		if err != nil {
+			return nil, err
+		}
+		items = append(items, t)
+	}
+	return items, rows.Err()
+}
+
+// TendersWithLocalDocuments returns id and purchase number of tenders whose
+// downloaded files still have a local copy.
+func (s *Store) TendersWithLocalDocuments(ctx context.Context) ([]Tender, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,purchase_number FROM tenders WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(documents) d
+ WHERE d->>'status'='downloaded' AND COALESCE(d->>'path','')<>'')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Tender
+	for rows.Next() {
+		var t Tender
+		if err := rows.Scan(&t.ID, &t.PurchaseNumber); err != nil {
 			return nil, err
 		}
 		items = append(items, t)

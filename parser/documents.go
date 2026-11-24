@@ -222,8 +222,14 @@ func responseFilename(resp *http.Response, fallback string) string {
 	return name
 }
 
-func existingDownload(doc database.Document) (int64, bool) {
-	if doc.Status != "downloaded" || doc.Path == "" {
+func (s *Scraper) existingDownload(doc database.Document) (int64, bool) {
+	if doc.Status != "downloaded" {
+		return 0, false
+	}
+	if doc.ObjectKey != "" && s.s3.Enabled() {
+		return doc.Size, true
+	}
+	if doc.Path == "" {
 		return 0, false
 	}
 	info, err := os.Stat(doc.Path)
@@ -294,13 +300,8 @@ func (s *Scraper) downloadDocument(ctx context.Context, purchaseNumber string, l
 	doc.DownloadedAt = time.Now().UTC().Format(time.RFC3339)
 	doc.Status = "downloaded"
 	doc.Error = ""
-	if s.s3 != nil && s.s3.Enabled() {
-		doc.ObjectKey = filepath.ToSlash(filepath.Join(purchaseNumber, filepath.Base(path)))
-		if err = s.s3.Upload(ctx, path, doc.ObjectKey, doc.ContentType); err != nil {
-			doc.ObjectKey = ""
-			doc.Error = "S3: " + err.Error()
-			s.log.Warn("документ сохранён локально, но не загружен в S3", "path", path, "error", err)
-		}
+	if offloadErr := OffloadDocument(ctx, s.s3, purchaseNumber, &doc); offloadErr != nil {
+		s.log.Warn("документ сохранён локально, но не перенесён в S3", "path", path, "error", offloadErr)
 	}
 	return doc, nil
 }
@@ -363,14 +364,10 @@ func (s *Scraper) downloadDiscoveredDocuments(ctx context.Context, purchaseNumbe
 				result.Skipped++
 				continue
 			}
-			if size, valid := existingDownload(result.Documents[i]); valid {
+			if size, valid := s.existingDownload(result.Documents[i]); valid {
 				result.Documents[i].Size = size
-				if result.Documents[i].ObjectKey == "" && s.s3 != nil && s.s3.Enabled() {
-					objectKey := filepath.ToSlash(filepath.Join(purchaseNumber, filepath.Base(result.Documents[i].Path)))
-					if err := s.s3.Upload(ctx, result.Documents[i].Path, objectKey, result.Documents[i].ContentType); err == nil {
-						result.Documents[i].ObjectKey = objectKey
-						result.Documents[i].Error = ""
-					}
+				if err := OffloadDocument(ctx, s.s3, purchaseNumber, &result.Documents[i]); err != nil {
+					s.log.Warn("документ не перенесён в S3", "path", result.Documents[i].Path, "error", err)
 				}
 				if result.Documents[i].Source == "" {
 					result.Documents[i].Source = link.Source
@@ -388,6 +385,9 @@ func (s *Scraper) downloadDiscoveredDocuments(ctx context.Context, purchaseNumbe
 			result.Downloaded++
 		}
 		if i, ok := index[key]; ok {
+			if err == nil {
+				removeStoredCopies(ctx, s.s3, result.Documents[i], doc)
+			}
 			result.Documents[i] = doc
 		} else {
 			index[key] = len(result.Documents)

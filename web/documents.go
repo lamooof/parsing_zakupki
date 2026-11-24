@@ -6,7 +6,6 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"time"
 	"zakupki-parser/parser"
@@ -26,11 +25,11 @@ func (s *Server) downloadDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	doc := tender.Documents[index]
 	var reader io.ReadCloser
-	if doc.Path != "" {
-		reader, err = os.Open(doc.Path)
-	}
-	if (err != nil || reader == nil) && doc.ObjectKey != "" && s.s3 != nil && s.s3.Enabled() {
+	if doc.ObjectKey != "" && s.s3.Enabled() {
 		reader, err = s.s3.Open(r.Context(), doc.ObjectKey)
+	}
+	if reader == nil && doc.Path != "" {
+		reader, err = os.Open(doc.Path)
 	}
 	if err != nil || reader == nil {
 		writeJSON(w, 404, map[string]string{"error": "Файл недоступен"})
@@ -54,27 +53,28 @@ func (s *Server) downloadDocument(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// syncDocuments periodically moves local copies to S3, including files left
+// on disk by S3 outages and legacy duplicates.
 func (s *Server) syncDocuments() {
-	if s.s3 == nil || !s.s3.Enabled() {
+	if !s.s3.Enabled() {
 		return
 	}
-	ctx := s.root
-	var err error
-	for attempt := 0; attempt < 10; attempt++ {
-		if err = s.s3.Ensure(ctx); err == nil {
-			break
-		}
+	for {
+		s.offloadLocalDocuments(s.root)
 		select {
-		case <-ctx.Done():
+		case <-s.root.Done():
 			return
-		case <-time.After(2 * time.Second):
+		case <-time.After(10 * time.Minute):
 		}
 	}
-	if err != nil {
-		s.log.Error("S3 недоступен", "error", err)
+}
+
+func (s *Server) offloadLocalDocuments(ctx context.Context) {
+	if err := s.s3.Ensure(ctx); err != nil {
+		s.log.Warn("S3 недоступен", "error", err)
 		return
 	}
-	items, err := s.store.TendersWithDocuments(ctx)
+	items, err := s.store.TendersWithLocalDocuments(ctx)
 	if err != nil {
 		s.log.Error("не удалось получить документы для S3", "error", err)
 		return
@@ -88,19 +88,14 @@ func (s *Server) syncDocuments() {
 			changed := false
 			for i := range tender.Documents {
 				doc := &tender.Documents[i]
-				if doc.Status != "downloaded" || doc.ObjectKey != "" || doc.Path == "" {
+				if doc.Status != "downloaded" || doc.Path == "" {
 					continue
 				}
-				if _, err = os.Stat(doc.Path); err != nil {
-					continue
-				}
-				key := filepath.ToSlash(filepath.Join(tender.PurchaseNumber, filepath.Base(doc.Path)))
-				if err = s.s3.Upload(ctx, doc.Path, key, doc.ContentType); err != nil {
+				before := *doc
+				if err := parser.OffloadDocument(ctx, s.s3, tender.PurchaseNumber, doc); err != nil {
 					s.log.Warn("ошибка синхронизации S3", "path", doc.Path, "error", err)
-					continue
 				}
-				doc.ObjectKey = key
-				changed = true
+				changed = changed || *doc != before
 			}
 			if changed {
 				return s.store.UpdateDocuments(ctx, tender.PurchaseNumber, tender.Documents)

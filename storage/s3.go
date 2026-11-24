@@ -78,6 +78,11 @@ func (s *S3) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	return object, nil
 }
 
+func (s *S3) Stat(ctx context.Context, key string) (int64, error) {
+	info, err := s.client.StatObject(ctx, s.bucket, key, minio.StatObjectOptions{})
+	return info.Size, err
+}
+
 func (s *S3) Remove(ctx context.Context, key string) error {
 	if !s.Enabled() || key == "" {
 		return nil

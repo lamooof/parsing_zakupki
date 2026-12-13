@@ -29,12 +29,14 @@ type Job struct {
 	Error      string       `json:"error,omitempty"`
 }
 type Server struct {
+	notifyMu  sync.Mutex
 	cfg       config.Config
 	store     *database.Store
 	log       *slog.Logger
 	mux       *http.ServeMux
 	mu        sync.RWMutex
 	job       Job
+	eisErr    error
 	root      context.Context
 	queue     chan int64
 	attempts  attemptLimiter
@@ -53,7 +55,9 @@ func New(ctx context.Context, cfg config.Config, store *database.Store, log *slo
 	s := &Server{cfg: cfg, store: store, log: log, mux: http.NewServeMux(), root: ctx, queue: make(chan int64, 128), http: &http.Client{Timeout: 10 * time.Second}, s3: s3}
 	s.setupIntegrations()
 	s.routes()
-	go parser.MaintainProxyPool(ctx, cfg.Parser, log)
+	if cfg.EIS.Token != "" {
+		go s.syncEIS()
+	}
 	go s.syncDocuments()
 	go s.scheduleDocumentRetention()
 	go s.runDocumentQueue()
@@ -74,6 +78,7 @@ func (s *Server) Handler() http.Handler { return logging(s.log, s.requireAuth(s.
 func (s *Server) routes() {
 	sub, _ := fs.Sub(assets, "static")
 	s.mux.Handle("GET /", http.FileServer(http.FS(sub)))
+	s.mux.HandleFunc("GET /api/eis/status", s.eisStatus)
 	s.mux.HandleFunc("GET /api/me", s.me)
 	s.mux.HandleFunc("GET /api/users", s.listUsers)
 	s.mux.HandleFunc("PATCH /api/users/{id}", s.updateUser)
@@ -88,19 +93,20 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /logout", s.logout)
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /api/tenders", s.tenders)
+	s.mux.HandleFunc("GET /api/plan-positions", s.planPositions)
 	s.mux.HandleFunc("GET /api/tenders/{id}", s.tenderDetails)
 	s.mux.HandleFunc("GET /api/runs/{id}", s.runDetails)
 	s.mux.HandleFunc("GET /api/summary", s.summary)
 	s.mux.HandleFunc("GET /api/jobs/current", s.jobStatus)
-	s.mux.HandleFunc("POST /api/scrape", s.startScrape)
-	s.mux.HandleFunc("POST /api/searches", s.startSearch)
+	s.mux.HandleFunc("POST /api/scrape", s.requireEIS(s.startScrape))
+	s.mux.HandleFunc("POST /api/searches", s.requireEIS(s.startSearch))
 	s.mux.HandleFunc("GET /api/runs", s.listRuns)
 	s.mux.HandleFunc("GET /api/monitors", s.listMonitors)
-	s.mux.HandleFunc("POST /api/monitors", s.createMonitor)
+	s.mux.HandleFunc("POST /api/monitors", s.requireEIS(s.createMonitor))
 	s.mux.HandleFunc("PUT /api/monitors/{id}", s.updateMonitor)
 	s.mux.HandleFunc("PATCH /api/monitors/{id}", s.toggleMonitor)
 	s.mux.HandleFunc("DELETE /api/monitors/{id}", s.deleteMonitor)
-	s.mux.HandleFunc("POST /api/monitors/{id}/run", s.runMonitorNow)
+	s.mux.HandleFunc("POST /api/monitors/{id}/run", s.requireEIS(s.runMonitorNow))
 	s.mux.HandleFunc("POST /api/notifications/test", s.testNotification)
 	s.mux.HandleFunc("GET /api/keys", s.listAPIKeys)
 	s.mux.HandleFunc("POST /api/keys", s.createAPIKey)
@@ -109,8 +115,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/documents/purge", s.purgeDocuments)
 	s.mux.HandleFunc("GET /api/documents/retention", s.documentRetention)
 	s.mux.HandleFunc("PUT /api/documents/retention", s.documentRetention)
-	s.mux.HandleFunc("POST /api/documents/prepare", s.prepareAllDocuments)
-	s.mux.HandleFunc("POST /api/tenders/{id}/documents/refresh", s.prepareTenderDocuments)
+	s.mux.HandleFunc("POST /api/documents/prepare", s.requireEIS(s.prepareAllDocuments))
+	s.mux.HandleFunc("POST /api/tenders/{id}/documents/refresh", s.requireEIS(s.prepareTenderDocuments))
 }
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

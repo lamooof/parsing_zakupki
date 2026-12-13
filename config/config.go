@@ -66,6 +66,7 @@ type Config struct {
 	Search        Search
 	Selectors     Selectors
 	Parser        Parser
+	EIS           EIS
 	Notifications Notifications
 	Auth          Auth
 	Storage       Storage
@@ -270,7 +271,9 @@ func Load() (Config, error) {
 			*target = n
 		}
 	}
-	return c, nil
+	eis, err := loadEIS(get)
+	c.EIS = eis
+	return c, err
 }
 
 func splitList(value string) []string {

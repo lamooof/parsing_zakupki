@@ -35,6 +35,7 @@ type Document struct {
 	ObjectKey    string `json:"object_key,omitempty"`
 }
 type Tender struct {
+	IKZ               string           `json:"-"`
 	Eligibility       Eligibility      `json:"eligibility"`
 	Relevance         relevance.Result `json:"relevance"`
 	DocumentJob       *DocumentJob     `json:"document_job,omitempty"`
@@ -107,6 +108,11 @@ func Open(databaseURL string) (*Store, error) {
 func (s *Store) Close() error                   { return errors.Join(s.documentLocks.Close(), s.db.Close()) }
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 func (s *Store) Init(ctx context.Context) error {
+	// Serialize schema changes when the CLI and web server start together.
+	return s.WithDocumentLock(ctx, "schema-init", s.initSchema)
+}
+
+func (s *Store) initSchema(ctx context.Context) error {
 	const schema = `CREATE TABLE IF NOT EXISTS tenders (
 id BIGSERIAL PRIMARY KEY, purchase_number TEXT NOT NULL UNIQUE, title TEXT NOT NULL, customer TEXT NOT NULL DEFAULT '', price DOUBLE PRECISION NOT NULL DEFAULT 0, price_str TEXT, publish_date TEXT, end_date TEXT, update_date TEXT, status TEXT DEFAULT 'unknown', url TEXT NOT NULL,
 procedure_id TEXT, procedure_type TEXT, law TEXT, timezone TEXT, object_description TEXT, region TEXT, nmck DOUBLE PRECISION, nmck_str TEXT, customer_inn TEXT, customer_kpp TEXT, contact_info TEXT, documents JSONB, etp_list JSONB, revision_history JSONB, raw_data TEXT, page_number INTEGER, created_at TEXT NOT NULL);
@@ -168,6 +174,12 @@ CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id,created_at DESC
 	}
 	if err := s.initEligibility(ctx); err != nil {
 		return err
+	}
+	if err := s.initEIS(ctx); err != nil {
+		return fmt.Errorf("initialize EIS feed: %w", err)
+	}
+	if err := s.initPlans(ctx); err != nil {
+		return fmt.Errorf("initialize procurement plans: %w", err)
 	}
 	return s.repairRunHealth(ctx)
 }
@@ -242,11 +254,11 @@ func jsonText(v any) any {
 	return string(b)
 }
 
-const insertSQL = `INSERT INTO tenders (purchase_number,title,customer,price,price_str,publish_date,end_date,update_date,status,url,procedure_id,procedure_type,law,timezone,object_description,region,nmck,nmck_str,customer_inn,customer_kpp,contact_info,documents,etp_list,revision_history,raw_data,page_number,created_at,source_stage,source_deadline_at,source_deadline_date,source_deadline_precision,source_published_date,source_checked_at,source_normalized) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,now(),true) ON CONFLICT (purchase_number) DO NOTHING RETURNING id`
+const insertSQL = `INSERT INTO tenders (purchase_number,title,customer,price,price_str,publish_date,end_date,update_date,status,url,procedure_id,procedure_type,law,timezone,object_description,region,nmck,nmck_str,customer_inn,customer_kpp,contact_info,documents,etp_list,revision_history,raw_data,page_number,created_at,source_stage,source_deadline_at,source_deadline_date,source_deadline_precision,source_published_date,source_checked_at,source_normalized,ikz) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,now(),true,NULLIF($33,'')) ON CONFLICT (purchase_number) DO NOTHING RETURNING id`
 
 func insertArgs(t Tender) []any {
 	d := source.ParseDeadline(t.EndDate, t.Timezone)
-	return []any{t.PurchaseNumber, t.Title, t.Customer, t.Price, t.PriceString, t.PublishDate, t.EndDate, t.UpdateDate, t.Status, t.URL, t.ProcedureID, t.ProcedureType, t.Law, t.Timezone, t.ObjectDescription, t.Region, t.NMCK, t.NMCKString, t.CustomerINN, t.CustomerKPP, t.ContactInfo, jsonText(t.Documents), jsonText(t.ETPList), jsonText(t.RevisionHistory), t.RawData, t.PageNumber, t.CreatedAt, source.Stage(t.Status), d.At, d.Date, d.Precision, source.Date(t.PublishDate)}
+	return []any{t.PurchaseNumber, t.Title, t.Customer, t.Price, t.PriceString, t.PublishDate, t.EndDate, t.UpdateDate, t.Status, t.URL, t.ProcedureID, t.ProcedureType, t.Law, t.Timezone, t.ObjectDescription, t.Region, t.NMCK, t.NMCKString, t.CustomerINN, t.CustomerKPP, t.ContactInfo, jsonText(t.Documents), jsonText(t.ETPList), jsonText(t.RevisionHistory), t.RawData, t.PageNumber, t.CreatedAt, source.Stage(t.Status), d.At, d.Date, d.Precision, source.Date(t.PublishDate), t.IKZ}
 }
 func (s *Store) Insert(ctx context.Context, t Tender) (int64, error) {
 	if e := normalize(&t); e != nil {

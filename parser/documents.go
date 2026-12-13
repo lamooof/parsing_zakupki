@@ -319,7 +319,26 @@ func (s *Scraper) downloadTenderDocuments(ctx context.Context, tender database.T
 				return err
 			}
 		}
-		links, discoveryErr := s.discoverDocumentLinks(ctx, tender)
+		var links []documentLink
+		var discoveryErr error
+		if s.cfg.EIS.Token != "" {
+			docs := tender.Documents
+			if s.store != nil {
+				latest, err := s.store.EISDocuments(ctx, tender.PurchaseNumber)
+				if err == nil {
+					docs = latest
+				} else if !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+			}
+			for _, doc := range docs {
+				if raw := canonicalDocumentURL(doc.URL); strings.HasPrefix(raw, "https://") {
+					links = append(links, documentLink{Name: doc.Name, URL: raw, Source: doc.Source})
+				}
+			}
+		} else {
+			links, discoveryErr = s.discoverDocumentLinks(ctx, tender)
+		}
 		var downloadErr error
 		result, downloadErr = s.downloadDiscoveredDocuments(ctx, tender.PurchaseNumber, links, existing)
 		if discoveryErr != nil && len(links) == 0 {

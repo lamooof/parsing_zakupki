@@ -65,6 +65,10 @@ func (s *Server) fetchDocumentJob(id int64) {
 }
 
 func (s *Server) fetchLockedDocumentJob(root context.Context, id int64) {
+	if err := s.tokenError(); err != nil {
+		_ = s.store.FinishDocumentJob(s.root, id, "failed", 0, 0, 1, err.Error())
+		return
+	}
 	t, err := s.store.ByID(root, id)
 	if err != nil {
 		_ = s.store.FinishDocumentJob(s.root, id, "failed", 0, 0, 1, "Не удалось прочитать закупку")

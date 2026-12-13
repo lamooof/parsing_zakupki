@@ -21,6 +21,7 @@ DB_CONTAINER = "tender_radar_db"
 LEGACY_S3_CONTAINER = "tender_radar_s3"
 NETWORK = "tender_radar_net"
 HOST_PORT = 8103
+EIS_ENV_KEYS = ("EIS_TOKEN", "EIS_TOKEN_EXPIRES", "EIS_FROM", "EIS_REGIONS", "EIS_DOCUMENT_TYPES", "EIS_HTTPS_PROXY")
 
 
 def parse_env(path):
@@ -109,6 +110,8 @@ def runtime_env(values, db_password, monitor_key):
         "S3_BUCKET": values.get("S3_BUCKET", "tender-documents"),
         "S3_USE_SSL": values.get("S3_USE_SSL", "true"),
     }
+    for key in EIS_ENV_KEYS:
+        rows[key] = values.get(key, "")
     return "".join(f"{key}={safe_env(value)}\n" for key, value in rows.items())
 
 
@@ -151,6 +154,9 @@ def deploy(args):
 
     db_password = remote_secret(remote, "POSTGRES_PASSWORD") or secrets.token_hex(24)
     monitor_key = remote_secret(remote, "MONITOR_SECRET_KEY") or base64.b64encode(secrets.token_bytes(32)).decode()
+    for key in EIS_ENV_KEYS:
+        if key not in values:
+            values[key] = remote_secret(remote, key)
     with tempfile.TemporaryDirectory(prefix="tender-deploy-") as tmp:
         tmp = Path(tmp)
         tar_path = tmp / "tender-radar-image.tar"

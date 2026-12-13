@@ -21,8 +21,8 @@ var proxyCaches = struct {
 	entries map[string]*proxyCache
 }{entries: map[string]*proxyCache{}}
 
-func cacheFor(cfg config.Parser) *proxyCache {
-	key := fmt.Sprintf("%v|%v|%d|%d|%v|%t", cfg.ProxySources, cfg.ProxySeeds, cfg.ProxyMaxCandidates, cfg.ProxyMaxWorking, cfg.ProxyCheckTimeout, cfg.IgnoreCertificateErrors)
+func cacheFor(cfg config.Parser, plans bool) *proxyCache {
+	key := fmt.Sprintf("%v|%v|%d|%d|%v|%t|%t", cfg.ProxySources, cfg.ProxySeeds, cfg.ProxyMaxCandidates, cfg.ProxyMaxWorking, cfg.ProxyCheckTimeout, cfg.IgnoreCertificateErrors, plans)
 	proxyCaches.Lock()
 	defer proxyCaches.Unlock()
 	if proxyCaches.entries[key] == nil {
@@ -32,7 +32,7 @@ func cacheFor(cfg config.Parser) *proxyCache {
 }
 
 func (p proxyPool) working(ctx context.Context) []string {
-	cache := cacheFor(p.cfg)
+	cache := cacheFor(p.cfg, p.plans)
 	for {
 		cache.Lock()
 		items := append([]string(nil), cache.items...)
@@ -75,11 +75,11 @@ func (p proxyPool) working(ctx context.Context) []string {
 	}
 }
 
-func rejectProxy(cfg config.Parser, route string) {
+func rejectProxy(cfg config.Parser, route string, plans bool) {
 	if route == "" {
 		return
 	}
-	cache := cacheFor(cfg)
+	cache := cacheFor(cfg, plans)
 	cache.Lock()
 	defer cache.Unlock()
 	for i, u := range cache.items {

@@ -18,6 +18,7 @@ func (s *Scraper) parseFull(ctx context.Context, t *database.Tender) error {
 	if err != nil {
 		return err
 	}
+	t.IKZ = firstNonempty(planIKZ.FindString(planField(doc.Selection, "идентификационный код закупки", "икз")), t.IKZ)
 	text := func(selectors ...string) string { return firstText(doc.Selection, strings.Join(selectors, ",")) }
 	t.ProcedureType = text(".procedure-info-block .procedure-type", ".procedure-info-block .epz-procedure-type")
 	t.Law = text(".procedure-info-block .law-name", ".procedure-info-block .fz-name")

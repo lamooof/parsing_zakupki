@@ -18,7 +18,7 @@ func (s *Store) ObserveSource(ctx context.Context, t Tender) error {
 		return err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, `UPDATE tenders SET status=COALESCE(NULLIF(NULLIF($2,''),'unknown'),status),end_date=COALESCE(NULLIF($3,''),end_date),object_description=COALESCE(NULLIF($4,''),object_description),publish_date=COALESCE(NULLIF($5,''),publish_date),timezone=COALESCE(NULLIF($6,''),timezone),update_date=COALESCE(NULLIF($7,''),update_date),customer=COALESCE(NULLIF($8,''),customer) WHERE purchase_number=$1 RETURNING COALESCE(status,''),COALESCE(end_date,''),COALESCE(publish_date,''),COALESCE(timezone,'')`, t.PurchaseNumber, t.Status, t.EndDate, t.ObjectDescription, t.PublishDate, t.Timezone, t.UpdateDate, t.Customer).Scan(&t.Status, &t.EndDate, &t.PublishDate, &t.Timezone)
+	err = tx.QueryRowContext(ctx, `UPDATE tenders SET status=COALESCE(NULLIF(NULLIF($2,''),'unknown'),status),end_date=COALESCE(NULLIF($3,''),end_date),object_description=COALESCE(NULLIF($4,''),object_description),publish_date=COALESCE(NULLIF($5,''),publish_date),timezone=COALESCE(NULLIF($6,''),timezone),update_date=COALESCE(NULLIF($7,''),update_date),customer=COALESCE(NULLIF($8,''),customer),ikz=COALESCE(NULLIF($9,''),ikz) WHERE purchase_number=$1 RETURNING COALESCE(status,''),COALESCE(end_date,''),COALESCE(publish_date,''),COALESCE(timezone,'')`, t.PurchaseNumber, t.Status, t.EndDate, t.ObjectDescription, t.PublishDate, t.Timezone, t.UpdateDate, t.Customer, t.IKZ).Scan(&t.Status, &t.EndDate, &t.PublishDate, &t.Timezone)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

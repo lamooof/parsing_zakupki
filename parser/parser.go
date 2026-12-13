@@ -21,6 +21,7 @@ import (
 )
 
 type Stats struct {
+	ProxyUnavailable    bool    `json:"proxy_unavailable,omitempty"`
 	Success             int     `json:"success"`
 	Failed              int     `json:"failed"`
 	Total               int     `json:"total"`
@@ -179,6 +180,7 @@ func ParseCardHTML(cardHTML string, page int, selectors config.Selectors) (datab
 		procedureID = parsed.Query().Get("regNumber")
 	}
 	t := database.Tender{PurchaseNumber: purchaseNumber, Title: firstText(root, selectors.Title), Customer: firstText(root, selectors.Customer), Price: price, PriceString: priceString, PublishDate: firstText(root, selectors.PublishDate), Status: firstText(root, selectors.Status), URL: u, ProcedureID: procedureID, NMCK: price, PageNumber: page, CreatedAt: time.Now().UTC().Format("2006-01-02T15:04:05")}
+	t.IKZ = planIKZ.FindString(planField(root, "идентификационный код закупки", "икз"))
 	snapshot := source.ParseHTML(cardHTML)
 	t.PublishDate = snapshot.Published
 	t.Status = snapshot.Status
@@ -280,7 +282,13 @@ func (s *Scraper) Run(ctx context.Context) (stats Stats) {
 	if s.cfg.Parser.ProxyEnabled {
 		proxies = (proxyPool{cfg: s.cfg.Parser, log: s.log}).working(ctx)
 	}
-	revolver := newHTTPRevolver(ctx, s, proxies)
+	if s.cfg.Parser.ProxyEnabled && len(proxies) == 0 {
+		s.log.Warn("нет рабочих прокси для поиска закупок в ЕИС")
+		stats.ProxyUnavailable = true
+		stats.Failed++
+		return
+	}
+	revolver := newHTTPRevolver(ctx, s, proxies, !s.cfg.Parser.ProxyEnabled)
 	defer revolver.close()
 	attemptLimit := s.cfg.Parser.MaxRetries
 	if len(revolver.routes) > attemptLimit {

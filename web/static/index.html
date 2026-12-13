@@ -17,7 +17,6 @@
     <span>Тендерный радар<small>Мониторинг госзакупок</small></span>
   </a>
   <div class="header-actions">
-    <span class="live"><i></i>Система активна</span>
     <a class="header-cta" href="#search">Найти закупки</a>
     <form class="logout-form" action="/logout" method="post"><button type="submit" title="Выйти" aria-label="Выйти">↪</button></form>
   </div>
@@ -27,8 +26,10 @@
   <a id="tab-monitors" href="#monitors" role="tab" aria-controls="monitors" aria-selected="true">Мониторинги</a>
   <a id="tab-tenders" href="#tenders" role="tab" aria-controls="tenders" aria-selected="false" tabindex="-1">Закупки</a>
   <a id="tab-search" href="#search" role="tab" aria-controls="search" aria-selected="false" tabindex="-1">Поиск</a>
+  <a id="tab-plans" href="#plans" role="tab" aria-controls="plans" aria-selected="false" tabindex="-1">Планы</a>
   <a id="tab-settings" href="#settings" role="tab" aria-controls="settings" aria-selected="false" tabindex="-1">Управление</a>
 </nav>
+<div id="eis-status" class="page-shell" role="status">Проверяем доступ к ЕИС…</div>
 <p id="workspace-status" class="workspace-status page-shell" role="status" hidden></p>
 <main>
   <section id="search" role="tabpanel" aria-labelledby="tab-search" hidden class="view-panel hero page-shell">
@@ -51,15 +52,16 @@
         <span class="form-step">01</span>
       </div>
       <div class="form-body">
-        <label class="preset-field">Направление поиска<select id="search-preset"><option value="">Свой набор фраз</option></select></label>
+        <label class="preset-field">Источник<select id="search-source"><option value="tenders">Извещения о закупках</option><option value="plans">Планы по фразам</option><option value="customers">Планы по ИНН заказчиков</option></select></label>
+        <label class="preset-field" id="preset-field">Направление поиска<select id="search-preset"><option value="">Свой набор фраз</option></select></label>
         <p id="preset-description" class="preset-description">Каждая строка выполняется отдельным поиском с учётом морфологии.</p>
         <label class="keywords-field" for="keywords">
-          <span>Ключевые слова</span>
+          <span id="terms-label">Ключевые слова</span>
           <textarea id="keywords" required placeholder="Одна фраза на строку">большая языковая модель</textarea>
-          <small>Можно указать несколько направлений</small>
+          <small id="terms-hint">Можно указать несколько направлений</small>
         </label>
 
-        <fieldset>
+        <fieldset id="tender-stages">
           <legend>Этап закупки</legend>
           <div class="stage-grid">
             <label class="check"><input type="checkbox" name="stage" value="af" checked><span></span>Подача заявок</label>
@@ -70,14 +72,14 @@
         </fieldset>
 
         <div class="date-grid">
-          <label>Дата размещения от<input id="date-from" type="date"></label>
-          <label>Дата размещения до<input id="date-to" type="date"></label>
-          <label>Публикация не старше, дней<input id="max-publication-age" type="number" min="1" max="365" step="1" value="60" required title="Более старые закупки и записи без даты остаются в архиве"></label>
-          <label>Глубина, страниц<input id="depth" type="number" min="1" step="1" value="1" required></label>
+          <label>Дата размещения от<input data-tender-only id="date-from" type="date"></label>
+          <label>Дата размещения до<input data-tender-only id="date-to" type="date"></label>
+          <label>Публикация не старше, дней<input data-tender-only id="max-publication-age" type="number" min="1" max="365" step="1" value="60" required title="Более старые закупки и записи без даты остаются в архиве"></label>
+          <label>Лимит на фразу, × 10<input data-tender-only id="depth" type="number" min="1" step="1" value="1" required></label>
         </div>
 
-        <div class="extra-options">
-          <label class="check"><input id="full" type="checkbox"><span></span>Полные карточки</label>
+        <div id="tender-options" class="extra-options">
+          <input id="full" type="hidden" value="true">
           <label class="check"><input id="documents" type="checkbox"><span></span>Скачивать документы</label>
         </div>
       </div>
@@ -126,6 +128,22 @@
     <p id="queue-status" class="queue-status" role="status"></p>
     <div class="monitor-labels" aria-hidden="true"><span>Статус</span><span>Профиль и ключевые слова</span><span>Следующий запуск</span><span>Действия</span></div>
     <div id="monitor-list" class="monitor-list"><div class="empty">Загружаем мониторинги…</div></div>
+  </section>
+
+  <section id="plans" role="tabpanel" aria-labelledby="tab-plans" hidden class="view-panel page-shell results">
+    <div class="section-head results-head">
+      <h2>Планы закупок</h2>
+      <form id="plan-filters" class="result-filters">
+        <label class="monitor-filter">Мониторинг<select id="plan-monitor"><option value="">Все мониторинги</option></select></label>
+        <div class="filter"><input id="plan-query" aria-label="Поиск по планам" placeholder="Предмет или ИНН"><button type="submit">Найти</button></div>
+      </form>
+    </div>
+    <div id="plan-list" aria-live="polite"></div>
+    <div id="plan-pages" class="pagination hidden">
+      <button id="plan-prev" class="outline-button" type="button">Назад</button>
+      <span id="plan-page"></span>
+      <button id="plan-next" class="outline-button" type="button">Дальше</button>
+    </div>
   </section>
 
   <section id="settings" role="tabpanel" aria-labelledby="tab-settings" hidden class="view-panel settings page-shell">
@@ -196,10 +214,12 @@
 </main>
 
 <footer><span>Тендерный радар © 2026</span><span>Данные: ЕИС в сфере закупок</span></footer>
+<script src="/eis.js"></script>
 <script src="/workspace.js"></script>
 <script src="/tender-source.js"></script>
 <script src="/app.js"></script>
 <script src="/monitor-editor.js"></script>
+<script src="/plans.js"></script>
 <script src="/account.js"></script>
 <script src="/document-retention.js"></script>
 </body>

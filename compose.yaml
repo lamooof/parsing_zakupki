@@ -21,6 +21,12 @@ services:
     environment:
       DATABASE_URL: postgres://zakupki:zakupki@postgres:5432/zakupki?sslmode=disable
       HTTP_ADDR: :8080
+      EIS_TOKEN: ${EIS_TOKEN:-}
+      EIS_TOKEN_EXPIRES: ${EIS_TOKEN_EXPIRES:-}
+      EIS_FROM: ${EIS_FROM:-}
+      EIS_REGIONS: ${EIS_REGIONS:-}
+      EIS_DOCUMENT_TYPES: ${EIS_DOCUMENT_TYPES:-}
+      EIS_HTTPS_PROXY: ${EIS_HTTPS_PROXY:-}
       ZAKUPKI_PROXY_ENABLED: ${ZAKUPKI_PROXY_ENABLED:-true}
       ZAKUPKI_PROXY_SOURCES: ${ZAKUPKI_PROXY_SOURCES:-}
       ZAKUPKI_PROXY_SEEDS: ${ZAKUPKI_PROXY_SEEDS:-}

@@ -13,14 +13,17 @@ type httpRevolver struct {
 	index   int
 	ctx     context.Context
 	cancel  context.CancelFunc
+	plans   bool
 }
 
-func newHTTPRevolver(parent context.Context, scraper *Scraper, proxies []string) *httpRevolver {
+func newHTTPRevolver(parent context.Context, scraper *Scraper, proxies []string, allowDirect bool) *httpRevolver {
 	routes := append([]string(nil), proxies...)
 	rand.Shuffle(len(routes), func(i, j int) { routes[i], routes[j] = routes[j], routes[i] })
 	// A larger pool must not multiply the duration of a single failed operation.
 	routes = routes[:min(len(routes), max(1, scraper.cfg.Parser.MaxRetries))]
-	routes = append(routes, "")
+	if allowDirect {
+		routes = append(routes, "")
+	}
 	return &httpRevolver{scraper: scraper, parent: parent, routes: routes}
 }
 
@@ -45,7 +48,7 @@ func (r *httpRevolver) start() error {
 }
 
 func (r *httpRevolver) advance() {
-	rejectProxy(r.scraper.cfg.Parser, r.routes[r.index])
+	rejectProxy(r.scraper.cfg.Parser, r.routes[r.index], r.plans)
 	r.index = (r.index + 1) % len(r.routes)
 	r.close()
 }

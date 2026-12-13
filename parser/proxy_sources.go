@@ -21,6 +21,7 @@ var defaultProxySources = []string{
 	"https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=socks5&proxy_format=protocolipport&format=text&timeout=10000&country=RU",
 	"https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=http&proxy_format=protocolipport&format=text&timeout=10000&country=RU",
 	"https://proxycheck.app/free-proxies/ru/socks5",
+	"https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/countries/RU/data.txt",
 	"https://raw.githubusercontent.com/monosans/proxy-list/main/proxies.json",
 }
 var proxyPattern = regexp.MustCompile(`(?i)(?:socks5|https?)://[0-9a-f:.]+:[0-9]{1,5}`)

@@ -22,8 +22,9 @@ import (
 const proxyProbeURL = "https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString=LLM&pageNumber=1&recordsPerPage=_10"
 
 type proxyPool struct {
-	cfg config.Parser
-	log *slog.Logger
+	cfg   config.Parser
+	log   *slog.Logger
+	plans bool
 }
 
 func newHTTPClient(proxyURL string, timeout time.Duration, insecure bool) (*http.Client, error) {
@@ -79,7 +80,12 @@ func (p proxyPool) check(ctx context.Context, proxyURL string) error {
 	}
 	defer client.CloseIdleConnections()
 	scraper := &Scraper{cfg: config.Config{Parser: p.cfg}, http: client}
-	markup, _, err := scraper.pageHTML(ctx, proxyProbeURL)
+	target, selector := proxyProbeURL, ".registry-entry__form"
+	if p.plans {
+		target = "https://zakupki.gov.ru/epz/orderplan/search/results.html?searchType=true&fz44=on&pageNumber=1&recordsPerPage=_10"
+		selector = planResult
+	}
+	markup, _, err := scraper.pageHTML(ctx, target)
 	if err != nil {
 		return err
 	}
@@ -87,7 +93,7 @@ func (p proxyPool) check(ctx context.Context, proxyURL string) error {
 	if err != nil {
 		return err
 	}
-	if doc.Find(".registry-entry__form").Length() == 0 && !confirmedEmptySearch(doc) {
+	if doc.Find(selector).Length() == 0 && !confirmedEmptySearch(doc) {
 		return fmt.Errorf("ЕИС не вернула поисковую выдачу")
 	}
 	return nil

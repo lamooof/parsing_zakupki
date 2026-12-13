@@ -21,6 +21,7 @@ import (
 )
 
 type SearchSpec struct {
+	Source                string   `json:"source,omitempty"`
 	MaxPublicationAgeDays int      `json:"max_publication_age_days,omitempty"`
 	Keywords              []string `json:"keywords"`
 	Depth                 int      `json:"depth"`
@@ -57,6 +58,12 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 }
 
 func normalizeSpec(spec SearchSpec) (SearchSpec, error) {
+	if spec.Source == "tenders" {
+		spec.Source = ""
+	}
+	if spec.Source != "" {
+		return normalizePlanSpec(spec)
+	}
 	if spec.MaxPublicationAgeDays == 0 {
 		spec.MaxPublicationAgeDays = 60
 	}
@@ -126,6 +133,10 @@ func (s *Server) startSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "Некорректный запрос"})
 		return
 	}
+	if spec.Source != "" && spec.Source != "tenders" {
+		writeJSON(w, 400, map[string]string{"error": "Создайте мониторинг для поиска по планам"})
+		return
+	}
 	spec, err := normalizeSpec(spec)
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
@@ -182,7 +193,7 @@ func (s *Server) profileFromRequest(req MonitorRequest, keepTelegram bool) (data
 	if name == "" {
 		name = spec.Keywords[0]
 	}
-	p := database.SearchProfile{Name: name, Keywords: spec.Keywords, Depth: spec.Depth, Stages: spec.Stages, MaxPublicationAgeDays: spec.MaxPublicationAgeDays, PublishDateFrom: spec.PublishDateFrom, PublishDateTo: spec.PublishDateTo, FullCards: spec.FullCards, Documents: spec.Documents, IntervalMinutes: req.IntervalMinutes, Active: true, NotificationMode: req.NotificationMode, WebhookURL: strings.TrimSpace(req.WebhookURL), TelegramChatID: strings.TrimSpace(req.TelegramChatID)}
+	p := database.SearchProfile{Source: spec.Source, Name: name, Keywords: spec.Keywords, Depth: spec.Depth, Stages: spec.Stages, MaxPublicationAgeDays: spec.MaxPublicationAgeDays, PublishDateFrom: spec.PublishDateFrom, PublishDateTo: spec.PublishDateTo, FullCards: spec.FullCards, Documents: spec.Documents, IntervalMinutes: req.IntervalMinutes, Active: true, NotificationMode: req.NotificationMode, WebhookURL: strings.TrimSpace(req.WebhookURL), TelegramChatID: strings.TrimSpace(req.TelegramChatID)}
 	if req.TelegramToken != "" {
 		token, nonce, err := sealToken(s.cfg.Notifications.SecretKey, req.TelegramToken)
 		if err != nil {
@@ -232,6 +243,13 @@ func (s *Server) updateMonitor(w http.ResponseWriter, r *http.Request) {
 	var req MonitorRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "Некорректный запрос"})
+		return
+	}
+	if req.Source == "" {
+		req.Source = current.Source
+	}
+	if req.Source != current.Source {
+		writeJSON(w, 400, map[string]string{"error": "Источник сохранённого мониторинга изменить нельзя"})
 		return
 	}
 	p, err := s.profileFromRequest(req, current.TelegramConfigured && req.TelegramToken == "" && strings.TrimSpace(req.TelegramChatID) != "")
@@ -317,7 +335,7 @@ func (s *Server) runMonitorNow(w http.ResponseWriter, r *http.Request) {
 func pathID(r *http.Request) (int64, error) { return strconv.ParseInt(r.PathValue("id"), 10, 64) }
 
 func profileSpec(p database.SearchProfile) SearchSpec {
-	return SearchSpec{Keywords: p.Keywords, Depth: p.Depth, Stages: p.Stages, MaxPublicationAgeDays: p.MaxPublicationAgeDays, PublishDateFrom: p.PublishDateFrom, PublishDateTo: p.PublishDateTo, FullCards: p.FullCards, Documents: p.Documents}
+	return SearchSpec{Source: p.Source, Keywords: p.Keywords, Depth: p.Depth, Stages: p.Stages, MaxPublicationAgeDays: p.MaxPublicationAgeDays, PublishDateFrom: p.PublishDateFrom, PublishDateTo: p.PublishDateTo, FullCards: p.FullCards, Documents: p.Documents}
 }
 
 func sealToken(key []byte, plaintext string) ([]byte, []byte, error) {
@@ -404,6 +422,14 @@ func (s *Server) executeRun(id int64) {
 		s.log.Error("не удалось начать задание", "run_id", id, "error", err)
 		return
 	}
+	if err = s.tokenError(); err != nil {
+		_ = s.store.FinishRun(s.root, id, parser.Stats{}, err, 0)
+		return
+	}
+	if spec.Source != "" {
+		s.executePlanRun(run, spec)
+		return
+	}
 	started := time.Now()
 	aggregate := parser.Stats{StartTime: started.Format("2006-01-02T15:04:05")}
 	var newItems []database.Tender
@@ -411,77 +437,39 @@ func (s *Server) executeRun(id int64) {
 	s.mu.Lock()
 	s.job = Job{Running: true, Query: strings.Join(spec.Keywords, ", "), StartedAt: started.Format(time.RFC3339)}
 	s.mu.Unlock()
-	for _, keyword := range spec.Keywords {
-		cfg := s.cfg
-		cfg.Search.SearchString = keyword
-		cfg.Parser.MaxPages = spec.Depth
-		cfg.Parser.ParseFullPages = spec.FullCards
-		cfg.Parser.DownloadDocuments = false
-		cfg.Search.AF, cfg.Search.CA, cfg.Search.PC, cfg.Search.PA = "", "", "", ""
-		for _, stage := range spec.Stages {
-			switch stage {
-			case "af":
-				cfg.Search.AF = "on"
-			case "ca":
-				cfg.Search.CA = "on"
-			case "pc":
-				cfg.Search.PC = "on"
-			case "pa":
-				cfg.Search.PA = "on"
-			}
-		}
-		cfg.Search.PublishDateFrom = formatEISDate(spec.PublishDateFrom)
-		cfg.Search.PublishDateTo = formatEISDate(spec.PublishDateTo)
-		scraper := parser.New(cfg, s.store, s.log.With("run_id", id, "keyword", keyword))
+	observe := func(t database.Tender, tenderID int64, keyword string) {
 		if run.ProfileID == nil {
-			scraper.WithObserver(func(_ database.Tender, tenderID int64) {
-				if e := s.store.LinkRunTender(s.root, id, tenderID); e != nil {
-					observeErr = e
-					return
-				}
-				if !spec.Documents {
-					return
-				}
+			if e := s.store.LinkRunTender(s.root, id, tenderID); e != nil {
+				observeErr = e
+				return
+			}
+			if spec.Documents {
 				if e := s.store.QueueTenderDocuments(s.root, tenderID); e != nil {
 					s.log.Error("очередь документов", "error", e)
 				}
-			})
+			}
+			return
 		}
-		if run.ProfileID != nil {
-			profileID := *run.ProfileID
-			scraper.WithObserver(func(t database.Tender, tenderID int64) {
-				fresh, linkErr := s.store.LinkProfileTender(s.root, profileID, tenderID, id)
-				if linkErr != nil {
-					observeErr = linkErr
-					return
-				}
-				t.ID = tenderID
-				checked := []database.Tender{t}
-				if e := s.store.AttachEligibility(s.root, checked, profileID); e != nil {
-					observeErr = e
-					return
-				}
-				t = checked[0]
-				s.log.Info("проверка результата", "run_id", id, "keyword", keyword, "page", t.PageNumber, "url", t.URL, "purchase_number", t.PurchaseNumber, "eligibility", t.Eligibility.State, "reason", t.Eligibility.Reason)
-				if fresh {
-					newItems = append(newItems, t)
-				}
-			})
+		profileID := *run.ProfileID
+		fresh, linkErr := s.store.LinkProfileTender(s.root, profileID, tenderID, id)
+		if linkErr != nil {
+			observeErr = linkErr
+			return
 		}
-		stats := scraper.Run(s.root)
-		aggregate.Success += stats.Success
-		aggregate.Failed += stats.Failed
-		aggregate.Total += stats.Total
-		aggregate.Duplicates += stats.Duplicates
-		aggregate.Inserted += stats.Inserted
-		aggregate.DocumentsFound += stats.DocumentsFound
-		aggregate.DocumentsDownloaded += stats.DocumentsDownloaded
-		aggregate.DocumentsSkipped += stats.DocumentsSkipped
-		aggregate.DocumentsFailed += stats.DocumentsFailed
-		if s.root.Err() != nil {
-			break
+		t.ID = tenderID
+		checked := []database.Tender{t}
+		if e := s.store.AttachEligibility(s.root, checked, profileID); e != nil {
+			observeErr = e
+			return
+		}
+		t = checked[0]
+		s.log.Info("проверка результата", "run_id", id, "keyword", keyword, "page", t.PageNumber, "url", t.URL, "purchase_number", t.PurchaseNumber, "eligibility", t.Eligibility.State, "reason", t.Eligibility.Reason)
+		if fresh {
+			newItems = append(newItems, t)
 		}
 	}
+	aggregate, err = s.searchEIS(run, spec, observe)
+	aggregate.StartTime = started.Format("2006-01-02T15:04:05")
 	if checked, e := s.store.RunMatches(s.root, id, newItems); e != nil {
 		observeErr = e
 		newItems = nil
@@ -493,8 +481,6 @@ func (s *Server) executeRun(id int64) {
 	aggregate.DurationSec = finished.Sub(started).Seconds()
 	if observeErr != nil {
 		err = observeErr
-	} else if aggregate.Failed > 0 {
-		err = fmt.Errorf("обход завершён с ошибками: %d; успешных страниц: %d. Часть результатов могла не загрузиться", aggregate.Failed, aggregate.Success)
 	}
 	if finishErr := s.store.FinishRun(s.root, id, aggregate, err, len(newItems)); finishErr != nil {
 		s.log.Error("не удалось завершить задание", "run_id", id, "error", finishErr)
@@ -593,6 +579,8 @@ func (s *Server) queueNotifications(profileID, runID int64, items []database.Ten
 }
 
 func (s *Server) deliverPending() {
+	s.notifyMu.Lock()
+	defer s.notifyMu.Unlock()
 	deliveries, err := s.store.PendingDeliveries(s.root, 20)
 	if err != nil {
 		s.log.Error("не удалось прочитать уведомления", "error", err)
@@ -602,6 +590,17 @@ func (s *Server) deliverPending() {
 		p, profileErr := s.store.ProfileByID(s.root, d.ProfileID)
 		if profileErr != nil {
 			_ = s.store.FinishDelivery(s.root, d.ID, profileErr)
+			continue
+		}
+		var kind struct {
+			Type string `json:"type"`
+		}
+		if e := json.Unmarshal(d.Payload, &kind); e != nil {
+			_ = s.store.FinishDelivery(s.root, d.ID, e)
+			continue
+		}
+		if kind.Type == "plan_position" {
+			_ = s.store.FinishDelivery(s.root, d.ID, s.deliverPlan(p, d))
 			continue
 		}
 		var payload notificationPayload
@@ -661,7 +660,10 @@ func (s *Server) sendTelegram(ctx context.Context, token, chatID string, payload
 	if err := json.Unmarshal(payload, &p); err != nil {
 		return err
 	}
-	message := telegramMessage(p)
+	return s.sendTelegramText(ctx, token, chatID, telegramMessage(p))
+}
+
+func (s *Server) sendTelegramText(ctx context.Context, token, chatID, message string) error {
 	body, _ := json.Marshal(map[string]string{"chat_id": chatID, "text": message, "disable_web_page_preview": "true"})
 	endpoint := "https://api.telegram.org/bot" + url.PathEscape(token) + "/sendMessage"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))

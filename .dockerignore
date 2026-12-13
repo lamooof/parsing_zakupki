@@ -6,3 +6,6 @@ zakupki-parser
 tender_documents/
 *_debug.html
 debug_output.txt
+
+output/
+zakupki-web

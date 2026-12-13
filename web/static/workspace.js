@@ -8,6 +8,7 @@
   ids.forEach(key=>document.getElementById(key).hidden=key!==id);
   try{localStorage.setItem('tender_active_view',id)}catch{}
   if(push)history.pushState(null,'','#'+id);
+  window.dispatchEvent(new CustomEvent('workspaceview', {detail:id}));
   window.scrollTo({top:0,behavior:'instant'});
  }
  tabs.forEach(tab=>tab.addEventListener('click',event=>{event.preventDefault();show(tab.getAttribute('aria-controls'),true)}));

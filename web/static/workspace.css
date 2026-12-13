@@ -59,3 +59,6 @@
 .tender-source .source-toggle::after{content:'Показать полностью ↓'}
 .tender-source details[open] .source-preview{display:none}
 .tender-source details[open] .source-toggle::after{content:'Свернуть ↑'}
+
+#eis-status { color:var(--muted); font-size:13px; line-height:1.5; padding-block:10px; }
+#eis-status.warning { color:#943619; font-weight:600; }

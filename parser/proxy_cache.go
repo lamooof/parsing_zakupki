@@ -7,10 +7,12 @@ import (
 	"sync"
 	"time"
 	"zakupki-parser/config"
+	"zakupki-parser/eis"
 )
 
 type proxyCache struct {
 	sync.Mutex
+	transport  *eis.Pool
 	items      []string
 	until      time.Time
 	refreshing chan struct{}
@@ -32,7 +34,10 @@ func cacheFor(cfg config.Parser, plans bool) *proxyCache {
 }
 
 func (p proxyPool) working(ctx context.Context) []string {
-	cache := cacheFor(p.cfg, p.plans)
+	cache := p.apiCache
+	if cache == nil {
+		cache = cacheFor(p.cfg, p.plans)
+	}
 	for {
 		cache.Lock()
 		items := append([]string(nil), cache.items...)
@@ -54,38 +59,58 @@ func (p proxyPool) working(ctx context.Context) []string {
 		}
 		cache.refreshing = make(chan struct{})
 		cache.Unlock()
-		fresh := p.probeWorking(ctx, items)
-		cache.Lock()
-		if ctx.Err() == nil {
-			cache.items = fresh
-			ttl := 5 * time.Minute
-			if len(fresh) < p.cfg.ProxyMaxWorking {
-				ttl = time.Minute
-			}
-			if len(fresh) == 0 {
-				ttl = 30 * time.Second
-			}
-			cache.until = time.Now().Add(ttl)
+		if p.apiCache != nil && len(items) > 0 {
+			// Keep verified routes available while we probe replacements.
+			go func() {
+				probe, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+				defer cancel()
+				p.refresh(probe, cache, items)
+			}()
+			return items
 		}
-		close(cache.refreshing)
-		cache.refreshing = nil
-		items = append([]string(nil), cache.items...)
-		cache.Unlock()
-		return items
+		return p.refresh(ctx, cache, items)
 	}
+}
+
+func (p proxyPool) refresh(ctx context.Context, cache *proxyCache, previous []string) []string {
+	fresh := p.probeWorking(ctx, previous)
+	cache.Lock()
+	defer cache.Unlock()
+	if ctx.Err() == nil {
+		if len(fresh) > 0 || p.apiCache == nil {
+			cache.items = fresh
+		}
+		ttl := 5 * time.Minute
+		if len(fresh) < p.cfg.ProxyMaxWorking {
+			ttl = time.Minute
+		}
+		if len(fresh) == 0 {
+			ttl = 30 * time.Second
+		}
+		cache.until = time.Now().Add(ttl)
+	}
+	close(cache.refreshing)
+	cache.refreshing = nil
+	return append([]string(nil), cache.items...)
 }
 
 func rejectProxy(cfg config.Parser, route string, plans bool) {
 	if route == "" {
 		return
 	}
-	cache := cacheFor(cfg, plans)
+	cacheFor(cfg, plans).reject(route)
+}
+
+func (cache *proxyCache) reject(route string) {
 	cache.Lock()
 	defer cache.Unlock()
 	for i, u := range cache.items {
 		if u == route {
 			cache.items = append(cache.items[:i], cache.items[i+1:]...)
 			cache.until = minTime(cache.until, time.Now().Add(30*time.Second))
+			if len(cache.items) <= 1 {
+				cache.until = time.Time{}
+			}
 			break
 		}
 	}

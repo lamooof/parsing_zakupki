@@ -28,13 +28,28 @@ func (s *Store) initDocumentJobs(ctx context.Context) error {
 	return err
 }
 func (s *Store) RecoverDocumentJobs(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE tender_document_jobs SET status='queued',next_attempt_at=now() WHERE status='running'`)
+	_, err := s.db.ExecContext(ctx, `UPDATE tender_document_jobs SET status='queued',next_attempt_at=now() WHERE status='running';
+ UPDATE tender_document_jobs j SET status='completed',error=''
+ FROM tenders t WHERE j.tender_id=t.id AND j.status='partial'
+ AND j.error='нет рабочих прокси для загрузки документов из ЕИС'
+ AND j.failed=0 AND j.found>0 AND j.found=j.downloaded AND j.found=jsonb_array_length(t.documents)
+ AND NOT EXISTS (SELECT FROM jsonb_array_elements(t.documents) d
+ WHERE d->>'status' IS DISTINCT FROM 'downloaded' OR COALESCE(d->>'object_key','')=''
+ OR COALESCE(d->>'sha256','')='' OR COALESCE((d->>'size')::bigint,0)<=0)`)
 	return err
 }
 func (s *Store) QueueMonitoredDocuments(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO tender_document_jobs(tender_id)
- SELECT DISTINCT pt.tender_id FROM profile_tenders pt JOIN search_profiles p ON p.id=pt.profile_id WHERE p.active AND p.documents
- ON CONFLICT(tender_id) DO UPDATE SET status='queued',attempts=0,next_attempt_at=now()
+ SELECT DISTINCT pt.tender_id FROM profile_tenders pt JOIN search_profiles p ON p.id=pt.profile_id
+ JOIN tenders t ON t.id=pt.tender_id
+ LEFT JOIN tender_document_jobs j ON j.tender_id=t.id
+ WHERE p.active AND p.documents
+ AND (j.tender_id IS NULL OR (j.status IN ('completed','empty','failed','partial') AND j.finished_at<now()-interval '24 hours'))
+ AND tender_eligibility(t,`+profileCriteria+`)->>'state'<>'excluded'
+ AND (COALESCE(jsonb_array_length(t.documents),0)=0 OR EXISTS (
+ SELECT FROM jsonb_array_elements(t.documents) d WHERE COALESCE(d->>'status','') NOT IN ('deleted','delete_failed'))
+ OR EXISTS (SELECT FROM eis_notices n WHERE n.number=t.purchase_number AND n.revision>j.finished_at))
+ ON CONFLICT(tender_id) DO UPDATE SET status='queued',attempts=0,error='',next_attempt_at=now()
  WHERE tender_document_jobs.status IN ('completed','empty','failed','partial') AND tender_document_jobs.finished_at<now()-interval '24 hours'`)
 	return err
 }

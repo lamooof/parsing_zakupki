@@ -31,10 +31,24 @@ func (s *Server) runDocumentQueue() {
 		s.log.Error("восстановление очереди документов", "error", err)
 		return
 	}
+	// ClaimDocumentJob uses SKIP LOCKED. Slow files only occupy one worker.
+	for range 2 {
+		go s.documentWorker()
+	}
 	for s.root.Err() == nil {
 		if err := s.store.QueueMonitoredDocuments(s.root); err != nil {
 			s.log.Error("очередь документов", "error", err)
 		}
+		select {
+		case <-s.root.Done():
+			return
+		case <-time.After(10 * time.Second):
+		}
+	}
+}
+
+func (s *Server) documentWorker() {
+	for s.root.Err() == nil {
 		id, err := s.store.ClaimDocumentJob(s.root)
 		if err != nil {
 			if !errors.Is(err, sql.ErrNoRows) {
@@ -54,6 +68,7 @@ func (s *Server) fetchDocumentJob(id int64) {
 	t, err := s.store.ByID(s.root, id)
 	if err != nil {
 		s.log.Error("чтение задания документов", "error", err)
+		_ = s.store.FinishDocumentJob(s.root, id, "failed", 0, 0, 1, "Не удалось прочитать закупку")
 		return
 	}
 	if err = s.store.WithDocumentLock(s.root, t.PurchaseNumber, func(ctx context.Context) error {
@@ -61,6 +76,7 @@ func (s *Server) fetchDocumentJob(id int64) {
 		return nil
 	}); err != nil {
 		s.log.Error("блокировка документов", "error", err)
+		_ = s.store.FinishDocumentJob(s.root, id, "failed", 0, 0, 1, "Не удалось заблокировать документы")
 	}
 }
 
@@ -95,7 +111,12 @@ func (s *Server) fetchLockedDocumentJob(root context.Context, id int64) {
 		if downloaded > 0 {
 			status = "partial"
 		}
-	} else if len(docs) == 0 {
+	} else if failed > 0 {
+		status, message = "failed", "Не все документы удалось получить"
+		if downloaded > 0 {
+			status = "partial"
+		}
+	} else if downloaded == 0 {
 		status = "empty"
 	}
 

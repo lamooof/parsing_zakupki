@@ -241,9 +241,24 @@ func (s *Scraper) existingDownload(doc database.Document) (int64, bool) {
 	}()
 }
 
+type progressReader struct {
+	io.Reader
+	idle *time.Timer
+}
+
+func (r progressReader) Read(b []byte) (int, error) {
+	n, err := r.Reader.Read(b)
+	if n > 0 {
+		r.idle.Reset(30 * time.Second)
+	}
+	return n, err
+}
+
 func (s *Scraper) downloadDocument(ctx context.Context, purchaseNumber string, link documentLink) (doc database.Document, err error) {
 	doc = database.Document{Name: link.Name, URL: link.URL, Source: link.Source, Status: "failed"}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link.URL, nil)
+	downloadCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	req, err := http.NewRequestWithContext(downloadCtx, http.MethodGet, link.URL, nil)
 	if err != nil {
 		return doc, err
 	}
@@ -265,7 +280,16 @@ func (s *Scraper) downloadDocument(ctx context.Context, purchaseNumber string, l
 	if err = os.MkdirAll(folder, 0o755); err != nil {
 		return doc, err
 	}
-	path := filepath.Join(folder, documentIdentity(link.URL)+"_"+name)
+	base := documentIdentity(link.URL) + "_" + name
+	if len(base) > 255 {
+		// Keep the display name separate from the filesystem byte limit.
+		ext := filepath.Ext(name)
+		if len(ext) > 32 {
+			ext = ""
+		}
+		base = fmt.Sprintf("%x%s", sha256.Sum256([]byte(link.URL)), ext)
+	}
+	path := filepath.Join(folder, base)
 	temp, err := os.CreateTemp(folder, ".download-*.part")
 	if err != nil {
 		return doc, err
@@ -273,7 +297,10 @@ func (s *Scraper) downloadDocument(ctx context.Context, purchaseNumber string, l
 	tempPath := temp.Name()
 	defer func() { _ = os.Remove(tempPath) }()
 	hash := sha256.New()
-	size, copyErr := io.Copy(io.MultiWriter(temp, hash), resp.Body)
+	// Allow large attachments to stream while bounding a stalled response.
+	idle := time.AfterFunc(30*time.Second, cancel)
+	size, copyErr := io.Copy(io.MultiWriter(temp, hash), progressReader{resp.Body, idle})
+	idle.Stop()
 	closeErr := temp.Close()
 	if copyErr != nil {
 		return doc, copyErr
@@ -377,6 +404,9 @@ func (s *Scraper) downloadDiscoveredDocuments(ctx context.Context, purchaseNumbe
 	}
 	var downloadErrors []error
 	for _, link := range links {
+		if ctx.Err() != nil {
+			return result, errors.Join(ctx.Err(), errors.Join(downloadErrors...))
+		}
 		key := documentURLKey(link.URL)
 		if i, ok := index[key]; ok {
 			if result.Documents[i].Status == "deleted" || result.Documents[i].Status == "delete_failed" {
@@ -411,6 +441,13 @@ func (s *Scraper) downloadDiscoveredDocuments(ctx context.Context, purchaseNumbe
 		} else {
 			index[key] = len(result.Documents)
 			result.Documents = append(result.Documents, doc)
+		}
+		// Publish finished files under the existing per-tender lock. A timeout
+		// on a later link must not lose the keys already uploaded to S3.
+		if err == nil && s.store != nil && s.cfg.EIS.Token != "" {
+			if saveErr := s.store.UpdateDocuments(ctx, purchaseNumber, result.Documents); saveErr != nil {
+				return result, errors.Join(saveErr, errors.Join(downloadErrors...))
+			}
 		}
 	}
 	return result, errors.Join(downloadErrors...)

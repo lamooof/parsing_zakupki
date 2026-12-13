@@ -22,9 +22,10 @@ import (
 const proxyProbeURL = "https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString=LLM&pageNumber=1&recordsPerPage=_10"
 
 type proxyPool struct {
-	cfg   config.Parser
-	log   *slog.Logger
-	plans bool
+	cfg      config.Parser
+	log      *slog.Logger
+	plans    bool
+	apiCache *proxyCache
 }
 
 func newHTTPClient(proxyURL string, timeout time.Duration, insecure bool) (*http.Client, error) {
@@ -74,6 +75,9 @@ func normalizeProxy(raw string) string {
 }
 
 func (p proxyPool) check(ctx context.Context, proxyURL string) error {
+	if p.apiCache != nil {
+		return p.apiCache.checkEISProxy(ctx, proxyURL, p.cfg.ProxyCheckTimeout)
+	}
 	client, err := newHTTPClient(proxyURL, p.cfg.ProxyCheckTimeout, p.cfg.IgnoreCertificateErrors)
 	if err != nil {
 		return err

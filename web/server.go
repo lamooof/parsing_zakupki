@@ -48,6 +48,7 @@ type Server struct {
 }
 
 func New(ctx context.Context, cfg config.Config, store *database.Store, log *slog.Logger) *Server {
+	parser.ConfigureEISPool(&cfg, log)
 	s3, err := storage.New(cfg.Storage)
 	if err != nil {
 		log.Error("не удалось настроить S3", "error", err)

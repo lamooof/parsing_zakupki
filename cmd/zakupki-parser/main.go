@@ -14,6 +14,7 @@ import (
 	"zakupki-parser/config"
 	"zakupki-parser/database"
 	"zakupki-parser/eis"
+	"zakupki-parser/parser"
 )
 
 func main() {
@@ -45,6 +46,7 @@ func run() error {
 	if err = store.Init(ctx); err != nil {
 		return err
 	}
+	parser.ConfigureEISPool(&cfg, slog.Default())
 	c := cfg.EIS
 	if !*sync {
 		_, err = eis.New(c).Request(ctx, c.Regions[0], c.Types[0], time.Now().In(eis.Moscow).Format(time.DateOnly))

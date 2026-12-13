@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"time"
 
 	"zakupki-parser/database"
 	"zakupki-parser/eis"
@@ -19,7 +20,10 @@ func (s *Scraper) FetchDocuments(ctx context.Context, t database.Tender) ([]data
 		return t.Documents, err
 	}
 	s.http = eis.HTTPClient(s.cfg.EIS)
-	defer s.http.CloseIdleConnections()
+	s.http.Timeout = 6 * time.Minute
+	if s.cfg.EIS.Pool == nil {
+		defer s.http.CloseIdleConnections()
+	}
 	result, err := s.downloadTenderDocuments(ctx, t, t.Documents)
 	return result.Documents, err
 }

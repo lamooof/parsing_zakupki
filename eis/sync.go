@@ -15,11 +15,12 @@ import (
 var Moscow = time.FixedZone("MSK", 3*3600)
 
 type Feed struct {
-	Config   config.EIS
-	Store    *database.Store
-	Log      *slog.Logger
-	client   *Client
-	prepared string
+	Config      config.EIS
+	OldestFirst bool
+	Store       *database.Store
+	Log         *slog.Logger
+	client      *Client
+	prepared    string
 }
 
 // Step claims one request or archive. Progress is committed with the records.
@@ -38,7 +39,7 @@ func (f *Feed) Step(ctx context.Context) (bool, error) {
 		}
 		f.prepared = today
 	}
-	b, err := f.Store.NextEISBatch(ctx, cfg.Regions, cfg.Types, cfg.From, today)
+	b, err := f.Store.NextEISBatch(ctx, cfg.Regions, cfg.Types, cfg.From, today, f.OldestFirst)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -46,6 +47,11 @@ func (f *Feed) Step(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if err = f.process(ctx, b); err != nil {
+		if IsNetworkError(err) && ctx.Err() == nil {
+			if retryErr := f.Store.RetryEISBatch(ctx, b); retryErr != nil {
+				return false, errors.Join(err, retryErr)
+			}
+		}
 		return false, fmt.Errorf("регион %s, документ %s, дата %s: %w", b.Region, b.Kind, b.Day, err)
 	}
 	return true, nil

@@ -53,12 +53,18 @@ func HTTPClient(cfg config.EIS) *http.Client {
 		bindInterface(&dialer, cfg.Interface)
 		transport.DialContext = dialer.DialContext
 	}
-	if cfg.Proxy != "" {
+	var rt http.RoundTripper = transport
+	if cfg.Proxy == "pool" {
+		rt = cfg.Pool
+		if rt == nil {
+			rt = &Pool{}
+		}
+	} else if cfg.Proxy != "" {
 		u, _ := url.Parse(cfg.Proxy)
 		transport.Proxy = http.ProxyURL(u)
 	}
 	return &http.Client{
-		Transport: transport,
+		Transport: rt,
 		Timeout:   90 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 || !eisURL(req.URL) || req.Method != via[0].Method {
@@ -217,10 +223,17 @@ func (c *Client) Download(ctx context.Context, archive string) ([]byte, error) {
 	return body, nil
 }
 
+var errConnect = errors.New("ошибка подключения к ЕИС")
+var errTimeout = errors.New("таймаут подключения или ответа ЕИС")
+
+func IsNetworkError(err error) bool {
+	return errors.Is(err, errConnect) || errors.Is(err, errTimeout)
+}
+
 func networkError(err error) error {
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
-		return errors.New("таймаут подключения или ответа ЕИС")
+		return errTimeout
 	}
-	return errors.New("ошибка подключения к ЕИС")
+	return errConnect
 }

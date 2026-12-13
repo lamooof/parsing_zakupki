@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -11,6 +12,7 @@ import (
 type EIS struct {
 	Token, Expires, From, Proxy, Interface string
 	Regions, Types                         []string
+	Pool                                   http.RoundTripper
 }
 
 var eisRegion = regexp.MustCompile(`^[0-9]{2}$`)
@@ -42,7 +44,7 @@ func loadEIS(get func(string) string) (EIS, error) {
 	}
 	cfg.Interface = strings.TrimSpace(get("EIS_INTERFACE"))
 	cfg.Proxy = strings.TrimSpace(get("EIS_HTTPS_PROXY"))
-	if cfg.Proxy != "" {
+	if cfg.Proxy != "" && cfg.Proxy != "pool" {
 		u, err := url.Parse(cfg.Proxy)
 		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			return cfg, fmt.Errorf("EIS_HTTPS_PROXY: ожидается URL доверенного HTTP(S)-прокси")

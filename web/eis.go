@@ -11,45 +11,6 @@ import (
 	"zakupki-parser/parser"
 )
 
-func (s *Server) syncEIS() {
-	cfg := s.cfg.EIS
-	feed := eis.Feed{Config: cfg, Store: s.store, Log: s.log}
-	// Verify the credential even when all batches are already up to date.
-	check := true
-	for s.root.Err() == nil && cfg.TokenError() == nil {
-		var err error
-		work := true
-		if check {
-			_, err = eis.New(cfg).Request(s.root, cfg.Regions[0], cfg.Types[0], time.Now().In(eis.Moscow).Format(time.DateOnly))
-			check = err != nil
-		} else {
-			work, err = feed.Step(s.root)
-		}
-		delay := 250 * time.Millisecond
-		if !work {
-			delay = 30 * time.Second
-		}
-		s.mu.Lock()
-		if err == nil && work || err != nil && !errors.Is(s.eisErr, eis.ErrToken) {
-			s.eisErr = err
-		}
-		s.mu.Unlock()
-		if err != nil && s.root.Err() == nil {
-			s.log.Warn("выгрузка ЕИС", "error", err)
-			delay = 30 * time.Second
-			if errors.Is(err, eis.ErrToken) {
-				check = true
-				delay = 15 * time.Minute
-			}
-		}
-		select {
-		case <-s.root.Done():
-			return
-		case <-time.After(delay):
-		}
-	}
-}
-
 func (s *Server) tokenError() error {
 	if err := s.cfg.EIS.TokenError(); err != nil {
 		return err

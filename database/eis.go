@@ -76,7 +76,7 @@ ON CONFLICT DO NOTHING`, regions, kinds, from, to)
 	return err
 }
 
-func (s *Store) NextEISBatch(ctx context.Context, regions, kinds []string, from, today string) (EISBatch, error) {
+func (s *Store) NextEISBatch(ctx context.Context, regions, kinds []string, from, today string, oldestFirst bool) (EISBatch, error) {
 	var b EISBatch
 	err := s.db.QueryRowContext(ctx, `
 WITH next AS (
@@ -84,14 +84,22 @@ WITH next AS (
 	WHERE region=ANY($1) AND kind=ANY($2) AND day BETWEEN $3::date AND $4::date
 	AND retry_at<=now()
 	AND (completed_at IS NULL OR day=$4::date OR (day=$4::date-1 AND (completed_at AT TIME ZONE 'Europe/Moscow')::date<$4::date))
-	ORDER BY (cardinality(pending)>0 AND requested_at>now()-interval '30 minutes') DESC, day DESC, retry_at
+	ORDER BY (cardinality(pending)>0 AND requested_at>now()-interval '30 minutes') DESC,
+	 CASE WHEN $5 THEN day END ASC, day DESC, retry_at, region, kind
 	LIMIT 1 FOR UPDATE SKIP LOCKED
 )
 UPDATE eis_batches b SET retry_at=now()+interval '15 minutes' FROM next
 WHERE (b.region,b.kind,b.day)=(next.region,next.kind,next.day)
 RETURNING b.region,b.kind,b.day::text,CASE WHEN requested_at>now()-interval '30 minutes' THEN COALESCE(pending[1],'') ELSE '' END`,
-		regions, kinds, from, today).Scan(&b.Region, &b.Kind, &b.Day, &b.Archive)
+		regions, kinds, from, today, oldestFirst).Scan(&b.Region, &b.Kind, &b.Day, &b.Archive)
 	return b, err
+}
+
+// Release a failed request early, preserving the remaining archive URLs.
+func (s *Store) RetryEISBatch(ctx context.Context, b EISBatch) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE eis_batches SET retry_at=now()+interval '1 minute'
+	WHERE (region,kind,day)=($1,$2,$3::date)`, b.Region, b.Kind, b.Day)
+	return err
 }
 
 func (s *Store) SetEISArchives(ctx context.Context, b EISBatch, urls []string) error {

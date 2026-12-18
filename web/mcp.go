@@ -141,14 +141,20 @@ type notificationArgs struct {
 func (s *Server) newMCP(admin bool) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "Тендерный радар", Version: "1.0.0"}, nil)
 	apiTool(s, server, "current_user", "Текущий пользователь и адрес MCP", "GET", fixed[noArgs]("/api/me"), nil)
-	apiTool(s, server, "list_tenders", "Закупки с поиском и пагинацией. Используйте limit и offset.", "GET", func(a listTenderArgs) string {
+	apiTool(s, server, "list_tenders", "Закупки с пагинацией limit и offset. deadline_msk — точный срок, msp_only=true — только МСП. Пропуск поля означает, что данных нет. document_coverage — доступность текущих вложений.", "GET", func(a listTenderArgs) string {
 		return "/api/tenders?" + url.Values{"view": {a.View}, "q": {a.Query}, "sort": {a.Sort}, "profile_id": {strconv.FormatInt(a.ProfileID, 10)}, "limit": {strconv.Itoa(a.Limit)}, "offset": {strconv.Itoa(a.Offset)}}.Encode()
 	}, nil)
 	apiTool(s, server, "list_plan_positions", "Позиции планов по поиску и подпискам на заказчиков, до 50 за страницу.", "GET", func(a listTenderArgs) string {
 		return "/api/plan-positions?" + url.Values{"q": {a.Query}, "profile_id": {strconv.FormatInt(a.ProfileID, 10)}, "offset": {strconv.Itoa(a.Offset)}}.Encode()
 	}, nil)
-	apiTool(s, server, "get_tender", "Карточка закупки и метаданные документов", "GET", func(a idArgs) string { return fmt.Sprintf("/api/tenders/%d", a.ID) }, nil)
-	apiTool(s, server, "summary", "Сводка по закупкам", "GET", fixed[noArgs]("/api/summary"), nil)
+	apiTool(s, server, "get_tender", "Карточка и документы. superseded=true означает отсутствие ссылки в последней редакции. Сохраняйте исходные индексы для read_document.", "GET", func(a idArgs) string { return fmt.Sprintf("/api/tenders/%d", a.ID) }, nil)
+	apiTool(s, server, "summary", "Сводка по закупкам. future_documents — комплектность файлов для будущих дат подачи по Москве.", "GET", func(a struct {
+		View      string `json:"view,omitempty"`
+		ProfileID int64  `json:"profile_id,omitempty"`
+		Query     string `json:"query,omitempty"`
+	}) string {
+		return "/api/summary?" + url.Values{"view": {a.View}, "q": {a.Query}, "profile_id": {strconv.FormatInt(a.ProfileID, 10)}}.Encode()
+	}, nil)
 	apiTool(s, server, "start_search", "Поставить поиск в очередь. stages: af, ca, pc, pa; depth — лимит десятков извещений на фразу.", "POST", fixed[SearchSpec]("/api/searches"), payload[SearchSpec])
 	apiTool(s, server, "eis_status", "Срок токена и ход выгрузки ЕИС", "GET", fixed[noArgs]("/api/eis/status"), nil)
 	apiTool(s, server, "current_job", "Текущее задание поиска", "GET", fixed[noArgs]("/api/jobs/current"), nil)

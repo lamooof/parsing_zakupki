@@ -263,11 +263,18 @@ func (s *Scraper) downloadDocument(ctx context.Context, purchaseNumber string, l
 		return doc, err
 	}
 	req.Header.Set("User-Agent", userAgent)
+	if err = waitForFile(ctx); err != nil {
+		return doc, err
+	}
 	resp, err := s.http.Do(req)
 	if err != nil {
 		return doc, err
 	}
 	defer resp.Body.Close()
+	recordFileResponse(resp)
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return doc, errRateLimited
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return doc, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
@@ -441,6 +448,9 @@ func (s *Scraper) downloadDiscoveredDocuments(ctx context.Context, purchaseNumbe
 		} else {
 			index[key] = len(result.Documents)
 			result.Documents = append(result.Documents, doc)
+		}
+		if errors.Is(err, errRateLimited) {
+			break
 		}
 		// Publish finished files under the existing per-tender lock. A timeout
 		// on a later link must not lose the keys already uploaded to S3.

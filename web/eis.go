@@ -43,11 +43,12 @@ func (s *Server) eisStatus(w http.ResponseWriter, r *http.Request) {
 		status["sync_error"] = s.eisErr.Error()
 	}
 	s.mu.RUnlock()
-	have, total, err := s.store.EISCoverage(r.Context(), cfg.Regions, cfg.Types, cfg.From, time.Now().In(eis.Moscow).Format(time.DateOnly))
+	have, total, refreshing, err := s.store.EISProgress(r.Context(), cfg.Regions, cfg.Types, cfg.From, time.Now().In(eis.Moscow).Format(time.DateOnly))
 	if err != nil {
 		status["sync_error"] = "Не удалось получить состояние индекса ЕИС"
 	} else {
 		status["completed"] = have
+		status["refreshing"] = refreshing
 		status["total"] = total
 	}
 	writeJSON(w, 200, status)

@@ -41,6 +41,21 @@ func tenderWhere(f Filters) (string, []any) {
 func (s *Store) SummaryFiltered(ctx context.Context, f Filters) (Summary, error) {
 	where, args := tenderWhere(f)
 	var v Summary
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(price),0),COALESCE(MAX(source_published_date)::text,''),COUNT(*) FILTER (WHERE source_published_date=(now() AT TIME ZONE 'Europe/Moscow')::date) FROM tenders`+where, args...).Scan(&v.Total, &v.TotalPrice, &v.LastPublishDate, &v.Today)
+	coverage := &v.FutureDocuments
+	err := s.db.QueryRowContext(ctx, `WITH filtered AS MATERIALIZED (
+ SELECT price,source_published_date,source_stage,source_deadline_date,documents FROM tenders`+where+`
+ ), future AS (
+ SELECT counts.* FROM filtered f CROSS JOIN LATERAL (
+ SELECT count(*) total,count(*) FILTER (WHERE d->>'status'='downloaded'
+ AND COALESCE(d->>'object_key',d->>'path','')<>'' AND COALESCE(d->>'sha256','')<>'' AND (d->>'size')::bigint>0) available
+ FROM jsonb_array_elements(f.documents) d WHERE d->>'superseded' IS DISTINCT FROM 'true') counts
+ WHERE f.source_stage='af' AND f.source_deadline_date>(now() AT TIME ZONE 'Europe/Moscow')::date
+ )
+ SELECT totals.*,docs.* FROM
+ (SELECT COUNT(*),COALESCE(SUM(price),0),COALESCE(MAX(source_published_date)::text,''),
+ COUNT(*) FILTER (WHERE source_published_date=(now() AT TIME ZONE 'Europe/Moscow')::date) FROM filtered) totals,
+ (SELECT count(*), count(*) FILTER(WHERE available=total AND total>0),
+ count(*) FILTER(WHERE available>0 AND available<total), count(*) FILTER(WHERE available=0) FROM future) docs`, args...).Scan(
+		&v.Total, &v.TotalPrice, &v.LastPublishDate, &v.Today, &coverage.Total, &coverage.Complete, &coverage.Partial, &coverage.Unavailable)
 	return v, err
 }

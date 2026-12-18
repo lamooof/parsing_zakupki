@@ -63,7 +63,10 @@ CREATE INDEX IF NOT EXISTS eis_notices_ikz ON eis_notices ((data->>'_ikz'));
 	}
 	_, err = s.db.ExecContext(ctx, `ALTER TABLE tenders ADD COLUMN IF NOT EXISTS eis_revision timestamptz;
 `)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.initEISRefresh(ctx)
 }
 
 func (s *Store) PrepareEISBatches(ctx context.Context, regions, kinds []string, from, to string) error {
@@ -83,7 +86,7 @@ WITH next AS (
 	SELECT region,kind,day FROM eis_batches
 	WHERE region=ANY($1) AND kind=ANY($2) AND day BETWEEN $3::date AND $4::date
 	AND retry_at<=now()
-	AND (completed_at IS NULL OR day=$4::date OR (day=$4::date-1 AND (completed_at AT TIME ZONE 'Europe/Moscow')::date<$4::date))
+	AND (completed_at IS NULL OR cardinality(pending)>0 OR day=$4::date OR (day=$4::date-1 AND (completed_at AT TIME ZONE 'Europe/Moscow')::date<$4::date))
 	ORDER BY (cardinality(pending)>0 AND requested_at>now()-interval '30 minutes') DESC,
 	 CASE WHEN $5 THEN day END ASC, day DESC, retry_at, region, kind
 	LIMIT 1 FOR UPDATE SKIP LOCKED
@@ -102,10 +105,11 @@ func (s *Store) RetryEISBatch(ctx context.Context, b EISBatch) error {
 	return err
 }
 
+// An in-progress refresh does not invalidate a previously completed import.
 func (s *Store) SetEISArchives(ctx context.Context, b EISBatch, urls []string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE eis_batches
  SET pending=COALESCE($4::text[],'{}'),requested_at=now(),
- completed_at=CASE WHEN COALESCE(cardinality($4),0)=0 THEN now() END,
+ completed_at=CASE WHEN COALESCE(cardinality($4),0)=0 THEN now() ELSE completed_at END,
  retry_at=CASE WHEN COALESCE(cardinality($4),0)=0 THEN now()+interval '2 hours' ELSE now() END
  WHERE (region,kind,day)=($1,$2,$3::date)`, b.Region, b.Kind, b.Day, urls)
 	return err
@@ -113,7 +117,7 @@ func (s *Store) SetEISArchives(ctx context.Context, b EISBatch, urls []string) e
 
 func finishArchive(ctx context.Context, tx *sql.Tx, b EISBatch) error {
 	_, err := tx.ExecContext(ctx, `UPDATE eis_batches SET pending=pending[2:],
- completed_at=CASE WHEN cardinality(pending)=1 THEN now() END,
+ completed_at=CASE WHEN cardinality(pending)=1 THEN now() ELSE completed_at END,
  retry_at=CASE WHEN cardinality(pending)=1 THEN now()+interval '2 hours' ELSE now() END
  WHERE (region,kind,day)=($1,$2,$3::date) AND pending[1]=$4`, b.Region, b.Kind, b.Day, b.Archive)
 	if err != nil {
@@ -168,7 +172,7 @@ WHERE eis_notices.data IS NULL OR eis_notices.revision<excluded.revision`,
 		if err != nil {
 			return err
 		}
-		return updateEISTender(ctx, tx, n)
+		return updateEISTender(ctx, tx, n, false)
 	})
 	if err != nil {
 		return err
@@ -177,14 +181,19 @@ WHERE eis_notices.data IS NULL OR eis_notices.revision<excluded.revision`,
 }
 
 func (s *Store) EISCoverage(ctx context.Context, regions, kinds []string, from, today string) (int, int, error) {
-	var completed, total int
+	completed, total, _, err := s.EISProgress(ctx, regions, kinds, from, today)
+	return completed, total, err
+}
+
+func (s *Store) EISProgress(ctx context.Context, regions, kinds []string, from, today string) (int, int, int, error) {
+	var completed, total, refreshing int
 	err := s.db.QueryRowContext(ctx, `
-SELECT count(b.completed_at),count(*)
+SELECT count(b.completed_at),count(*),count(*) FILTER(WHERE b.completed_at IS NOT NULL AND cardinality(b.pending)>0)
 FROM unnest($1::text[]) r(region) CROSS JOIN unnest($2::text[]) k(kind)
 CROSS JOIN generate_series($3::date::timestamp,$4::date::timestamp,interval '1 day') d(day)
 LEFT JOIN eis_batches b ON (b.region,b.kind,b.day)=(r.region,k.kind,d.day::date)`,
-		regions, kinds, from, today).Scan(&completed, &total)
-	return completed, total, err
+		regions, kinds, from, today).Scan(&completed, &total, &refreshing)
+	return completed, total, refreshing, err
 }
 
 func (s *Store) SearchEIS(ctx context.Context, regions, kinds, stages []string, keyword, from, to string, limit int) ([]EISNotice, error) {
@@ -220,25 +229,6 @@ ORDER BY revision DESC, number LIMIT NULLIF($7,0)`, regions, kinds, stages, keyw
 	return notices, rows.Err()
 }
 
-func updateEISTender(ctx context.Context, tx *sql.Tx, n EISNotice) error {
-	t := n.Tender
-	d := source.ParseDeadline(t.EndDate, t.Timezone)
-	_, err := tx.ExecContext(ctx, `
-UPDATE tenders t SET price=$12, nmck=$12,price_str=$13,ikz=COALESCE(NULLIF($14,''),t.ikz),
-customer_inn=COALESCE(NULLIF($15,''),t.customer_inn),title=$3, customer=COALESCE(NULLIF($4,''),t.customer),
-status=COALESCE(NULLIF(NULLIF($5,''),'unknown'),t.status), source_stage=CASE WHEN $6='unknown' THEN t.source_stage ELSE $6 END,
-end_date=COALESCE(NULLIF($7,''),t.end_date), source_deadline_at=CASE WHEN $7='' THEN t.source_deadline_at ELSE $8 END,
-source_deadline_date=COALESCE($9,t.source_deadline_date), source_deadline_precision=COALESCE(NULLIF($10,''),t.source_deadline_precision),
-	source_checked_at=now(), eis_revision=$2, update_date=$11,
-	publish_date=LEAST(t.source_published_date,n.published)::text, source_published_date=LEAST(t.source_published_date,n.published)
-FROM eis_notices n
-WHERE t.purchase_number=$1 AND n.number=$1 AND n.revision=$2 AND n.stage=$6
-AND COALESCE(t.eis_revision,'-infinity')<$2`,
-		t.PurchaseNumber, n.Revision, t.Title, t.Customer, t.Status, source.Stage(t.Status),
-		t.EndDate, d.At, d.Date, d.Precision, t.UpdateDate, t.Price, t.PriceString, t.IKZ, t.CustomerINN)
-	return err
-}
-
 func (s *Store) SaveEISMatch(ctx context.Context, n EISNotice) (Tender, bool, error) {
 	t := n.Tender
 	if n.Cancelled {
@@ -267,7 +257,7 @@ func (s *Store) SaveEISMatch(ctx context.Context, n EISNotice) (Tender, bool, er
 	if err == sql.ErrNoRows {
 		t, err = scanTender(tx.QueryRowContext(ctx, `SELECT `+columns+` FROM tenders WHERE purchase_number=$1`, t.PurchaseNumber).Scan)
 	} else if err == nil {
-		_, err = tx.ExecContext(ctx, `UPDATE tenders SET eis_revision=$2 WHERE id=$1`, t.ID, n.Revision)
+		_, err = tx.ExecContext(ctx, `UPDATE tenders t SET eis_revision=$2,eis_kind=n.kind FROM eis_notices n WHERE t.id=$1 AND n.number=t.purchase_number`, t.ID, n.Revision)
 	}
 	if err != nil {
 		return Tender{}, false, err

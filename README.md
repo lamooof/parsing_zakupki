@@ -4,6 +4,8 @@ Go-приложение для поиска закупок на zakupki.gov.ru. 
 
 ## Запуск в Docker
 
+Если `.env` ещё нет, скопируйте `.env.example` в `.env`. Укажите `AUTH_EMAIL`, `AUTH_PASSWORD`, адрес S3, регион, ключи доступа и имя существующего бакета. Оставьте секреты в локальном `.env`.
+
 ```bash
 docker compose up --build -d
 ```

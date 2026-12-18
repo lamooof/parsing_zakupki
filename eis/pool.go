@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"sync/atomic"
 	"time"
 	"zakupki-parser/config"
 )
 
 type routeKey struct{}
 type Pool struct {
+	fileRoute atomic.Uint64
 	*http.Transport
 	routes func(context.Context) []string
 	reject func(string)
@@ -63,11 +65,18 @@ func (p *Pool) RoundTrip(req *http.Request) (*http.Response, error) {
 	if len(routes) == 0 {
 		return nil, errors.New("нет доступных прокси ЕИС с проверенным TLS")
 	}
+	// Spread simultaneous file transfers across verified routes. HTTP
+	// responses, including 429, always go back to the shared request limiter.
+	start := 0
+	if req.Method == http.MethodGet && req.URL.Hostname() == "zakupki.gov.ru" {
+		start = int((p.fileRoute.Add(1) - 1) % uint64(len(routes)))
+	}
 	for i := 0; i < min(len(routes), 4); i++ {
+		raw := routes[(start+i)%len(routes)]
 		if err := req.Context().Err(); err != nil {
 			return nil, err
 		}
-		route, err := url.Parse(routes[i])
+		route, err := url.Parse(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -86,7 +95,7 @@ func (p *Pool) RoundTrip(req *http.Request) (*http.Response, error) {
 			return resp, nil
 		}
 		if p.reject != nil && req.Context().Err() == nil {
-			p.reject(routes[i])
+			p.reject(raw)
 		}
 	}
 	return nil, errors.New("ошибка подключения через прокси ЕИС")

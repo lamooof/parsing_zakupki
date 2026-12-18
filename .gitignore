@@ -1,5 +1,14 @@
 /zakupki-parser
-.env
+.env*
+!/.env.example
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ecdsa
+id_ed25519
 *.db
 *.db-shm
 *.db-wal

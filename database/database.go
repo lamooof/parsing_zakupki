@@ -22,6 +22,7 @@ type Revision struct {
 	Status string `json:"status"`
 }
 type Document struct {
+	Superseded   bool   `json:"superseded,omitempty"`
 	Name         string `json:"name"`
 	Path         string `json:"path,omitempty"`
 	URL          string `json:"url,omitempty"`
@@ -35,6 +36,10 @@ type Document struct {
 	ObjectKey    string `json:"object_key,omitempty"`
 }
 type Tender struct {
+	DeadlineMSK *time.Time        `json:"deadline_msk,omitempty"`
+	MSPOnly     bool              `json:"msp_only,omitempty"`
+	Coverage    *DocumentCoverage `json:"document_coverage,omitempty"`
+
 	IKZ               string           `json:"-"`
 	Eligibility       Eligibility      `json:"eligibility"`
 	Relevance         relevance.Result `json:"relevance"`
@@ -77,6 +82,12 @@ type Filters struct {
 	MinPrice, MaxPrice      *float64
 }
 type Summary struct {
+	FutureDocuments struct {
+		Total       int `json:"total"`
+		Complete    int `json:"complete"`
+		Partial     int `json:"partial"`
+		Unavailable int `json:"unavailable"`
+	} `json:"future_documents"`
 	Total           int     `json:"total"`
 	TotalPrice      float64 `json:"total_price"`
 	LastPublishDate string  `json:"last_publish_date"`
@@ -319,7 +330,8 @@ func (s *Store) UpdateDocuments(ctx context.Context, purchaseNumber string, docu
 	if err != nil {
 		return fmt.Errorf("encode documents: %w", err)
 	}
-	if _, err = s.db.ExecContext(ctx, `UPDATE tenders SET documents=$1 WHERE purchase_number=$2`, string(b), purchaseNumber); err != nil {
+	if _, err = s.db.ExecContext(ctx, `UPDATE tenders t SET documents=CASE WHEN eis_kind IS NULL THEN $1::jsonb
+ ELSE eis_documents($1::jsonb,(SELECT data->'documents' FROM eis_notices WHERE number=t.purchase_number)) END WHERE purchase_number=$2`, string(b), purchaseNumber); err != nil {
 		return fmt.Errorf("update documents: %w", err)
 	}
 	return nil
@@ -368,14 +380,15 @@ func (s *Store) Delete(ctx context.Context, id int64) (bool, error) {
 	return n > 0, e
 }
 
-const columns = `id,purchase_number,title,customer,price,price_str,publish_date,end_date,update_date,status,url,procedure_id,procedure_type,law,timezone,object_description,region,nmck,nmck_str,customer_inn,customer_kpp,contact_info,documents::text,etp_list::text,revision_history::text,raw_data,page_number,created_at`
+const columns = `id,purchase_number,title,customer,price,price_str,publish_date,end_date,update_date,status,url,procedure_id,procedure_type,law,timezone,object_description,region,nmck,nmck_str,customer_inn,customer_kpp,contact_info,documents::text,etp_list::text,revision_history::text,raw_data,page_number,created_at,source_deadline_at,eis_kind`
 
 func scanTender(scan func(...any) error) (Tender, error) {
 	var t Tender
 	var ps, pd, ed, ud, st, pr, pt, law, tz, od, reg, nmcks, inn, kpp, ci, docs, etps, revs, raw sql.NullString
 	var nmck sql.NullFloat64
 	var pn sql.NullInt64
-	e := scan(&t.ID, &t.PurchaseNumber, &t.Title, &t.Customer, &t.Price, &ps, &pd, &ed, &ud, &st, &t.URL, &pr, &pt, &law, &tz, &od, &reg, &nmck, &nmcks, &inn, &kpp, &ci, &docs, &etps, &revs, &raw, &pn, &t.CreatedAt)
+	var kind sql.NullString
+	e := scan(&t.ID, &t.PurchaseNumber, &t.Title, &t.Customer, &t.Price, &ps, &pd, &ed, &ud, &st, &t.URL, &pr, &pt, &law, &tz, &od, &reg, &nmck, &nmcks, &inn, &kpp, &ci, &docs, &etps, &revs, &raw, &pn, &t.CreatedAt, &t.DeadlineMSK, &kind)
 	if e != nil {
 		return t, e
 	}
@@ -389,6 +402,13 @@ func scanTender(scan func(...any) error) (Tender, error) {
 	}
 	t.ProcedureID = pr.String
 	t.ProcedureType = pt.String
+	if t.DeadlineMSK != nil {
+		stamp := t.DeadlineMSK.In(moscow)
+		t.DeadlineMSK = &stamp
+	}
+	if strings.HasSuffix(kind.String, "SMBO") || strings.Contains(strings.ToLower(t.ProcedureType), "только субъекты малого и среднего предпринимательства") {
+		t.MSPOnly = true
+	}
 	t.Law = law.String
 	t.Timezone = tz.String
 	t.ObjectDescription = od.String
